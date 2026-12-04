@@ -5,7 +5,7 @@ for current behavior, toolchains and the pinned server API.
 
 - Keep Flutter presentation in `app/lib`, Android platform code in `app/android` and portable C++20 in `native/`.
 - Keep standard Flutter/CMake layouts and one root Makefile. Avoid speculative modules and abstractions.
-- Account auth uses the deployed v1 API. Signed-in navigation has Keypad and Home tabs with settings; Home shows the real username/CIDN. Foreground call signaling uses `app/lib/calling`; audio, background receiving and native integration remain unimplemented. Preferences remain previews.
+- Account auth uses the deployed v1 API. Signed-in navigation has Keypad and Home tabs with settings; Home shows the real username/CIDN. Foreground call signaling uses `app/lib/calling`; foreground voice uses native Android I/O and our C++ G.711/RTP/jitter/PLC pipeline via a trusted TLS relay. Background receiving and ringtone preferences remain unimplemented.
 - `app/lib/auth` owns bounded HTTP requests, secure session persistence and session lifecycle. Recovery codes stay in memory only until acknowledged. Never persist passwords or codes.
 - The app owns and disposes its auth controller. Do not retry account mutations automatically, extend session expiry or sign out a valid session merely because a password endpoint returned 401.
 - Verify saved sessions on startup, expiry on a timer, and revocation on resume/foreground polling. Ignore stale validation responses after a new auth mutation.
@@ -17,5 +17,8 @@ for current behavior, toolchains and the pinned server API.
 - Never disable TLS verification or invent cryptography/handshakes. Use reviewed protocol and cryptographic libraries; review peer media identity and trust assumptions before implementation.
 - Pin dependencies, validate input, bound resources and use timeouts. Preserve bundled font licenses.
 - Run relevant root Makefile checks and report unavailable checks honestly. Backend/host tests do not establish physical-device acceptance or reliable incoming-call delivery.
-- Keep calling server-authoritative: no automatic command retries, no fabricated connected audio, no tokens in WebSocket URLs, and no background socket-delivery claims. Disconnect on pause/session loss and ignore stale connections/snapshots.
+- Keep calling server-authoritative: no automatic command retries, connected audio requires both server-connected media and incoming native-accepted packets, no tokens in WebSocket URLs, and no background socket-delivery claims. Disconnect on pause/session loss and ignore stale connections/snapshots.
 - `make device-qa` creates live QA accounts and uses the isolated `.qa` Android package. Keep its process-identity guard, secret redaction and real secure-storage checks; never point destructive tests at a personal account or clear normal app data.
+
+- Media packets are fixed 172-byte RTP/PCMU frames. Keep queues bounded and do not retry audio. Audio/socket/session setup must be generation-bound, and microphone capture must stop on call/session/background loss. Preserve the media-EOF-before-final-signaling grace test.
+- Relay TLS protects each leg, not E2EE. Do not claim physical acoustic acceptance from synthetic packet or host codec tests.

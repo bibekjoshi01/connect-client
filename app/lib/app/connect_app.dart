@@ -5,6 +5,9 @@ import 'package:flutter/cupertino.dart';
 
 import '../models/app_preferences.dart';
 import '../calling/call_controller.dart';
+import '../calling/audio_device.dart';
+import '../calling/media_transport.dart';
+import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
 import '../calling/signaling_transport.dart';
 import '../screens/call_screen.dart';
@@ -20,13 +23,14 @@ import '../ui/app_theme.dart';
 import '../ui/components.dart';
 
 class ConnectApp extends StatefulWidget {
-  const ConnectApp({super.key, this.auth, this.calls});
+  const ConnectApp({super.key, this.auth, this.calls, this.voice});
 
   /// The app owns and disposes this controller, including injected instances.
   final AuthController? auth;
 
   /// The app owns and disposes the calling controller too.
   final CallController? calls;
+  final VoiceController? voice;
   @override
   State<ConnectApp> createState() => _ConnectAppState();
 }
@@ -34,6 +38,7 @@ class ConnectApp extends StatefulWidget {
 class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   late final AuthController _auth;
   late final CallController _calls;
+  late final VoiceController _voice;
   bool _callRouteVisible = false;
   final _navigator = GlobalKey<NavigatorState>();
   ThemeMode _themeMode = ThemeMode.light;
@@ -54,6 +59,15 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
           connect: SignalingTransport(baseUrl: _auth.api.baseUrl).connect,
           onSessionCheck: () => unawaited(_auth.validateSession()),
         );
+    _voice =
+        widget.voice ??
+        VoiceController(
+          calls: _calls,
+          audio: NativeAudioDevice(),
+          connect: MediaTransport(_auth.api.baseUrl).connect,
+          session: () => _auth.session,
+        );
+    _voice.addListener(_voiceChanged);
     _calls.addListener(_callsChanged);
     _auth.addListener(_changed);
     WidgetsBinding.instance.addObserver(this);
@@ -63,6 +77,10 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         unawaited(_auth.validateSession());
       }
     });
+  }
+
+  void _voiceChanged() {
+    if (mounted) setState(() {});
   }
 
   void _callsChanged() {
@@ -79,7 +97,9 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         unawaited(
           navigator
               .push<void>(
-                MaterialPageRoute(builder: (_) => CallScreen(calls: _calls)),
+                MaterialPageRoute(
+                  builder: (_) => CallScreen(calls: _calls, voice: _voice),
+                ),
               )
               .then((_) {
                 _callRouteVisible = false;
@@ -126,6 +146,8 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   void dispose() {
     _validation?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _voice.removeListener(_voiceChanged);
+    _voice.dispose();
     _calls.removeListener(_callsChanged);
     _calls.dispose();
     _auth.removeListener(_changed);
@@ -164,6 +186,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       key: ValueKey(session.profile.accountId),
       auth: _auth,
       calls: _calls,
+      voice: _voice,
       username: session.profile.username,
       cidn: session.profile.cidn,
       themeMode: _themeMode,
@@ -206,6 +229,7 @@ class _AppHome extends StatefulWidget {
     required this.cidn,
     required this.auth,
     required this.calls,
+    required this.voice,
     required this.themeMode,
     required this.onEditProfile,
     required this.onThemeChanged,
@@ -215,6 +239,7 @@ class _AppHome extends StatefulWidget {
   final String cidn;
   final AuthController auth;
   final CallController calls;
+  final VoiceController voice;
   final ThemeMode themeMode;
   final Future<String?> Function() onEditProfile;
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -305,7 +330,7 @@ class _AppHomeState extends State<_AppHome> {
                   NewCallScreen(
                     key: const ValueKey('dialer'),
                     embedded: true,
-                    onDial: widget.calls.invite,
+                    onDial: (cidn) => unawaited(widget.voice.dial(cidn)),
                   ),
                   HomeScreen(username: widget.username, cidn: widget.cidn),
                 ],

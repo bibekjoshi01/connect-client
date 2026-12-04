@@ -3,6 +3,7 @@ import 'package:connect_mobile/auth/auth_controller.dart';
 
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
+import 'voice_fakes.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,7 +16,12 @@ ConnectApp testApp(WidgetTester tester) {
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  return ConnectApp(auth: auth, calls: responsiveCalls());
+  final calls = responsiveCalls();
+  return ConnectApp(
+    auth: auth,
+    calls: calls,
+    voice: fixtureVoice(calls, () => auth.session),
+  );
 }
 
 Future<void> tapVisible(WidgetTester tester, Finder finder) async {
@@ -155,7 +161,10 @@ void main() {
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(find.text('Calling…'), findsOneWidget);
-      expect(find.text('Voice audio is not available yet.'), findsOneWidget);
+      expect(
+        find.text('Voice call · encrypted to the relay server'),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('mute-control')), findsNothing);
       await tapVisible(tester, find.byKey(const ValueKey('end-call')));
       expect(find.text('Call cancelled'), findsOneWidget);

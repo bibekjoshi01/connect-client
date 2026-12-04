@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../auth/auth_api.dart';
+import 'native_socket.dart';
 import 'signaling_models.dart';
 
 const signalingProtocol = 'connect.signaling.v1';
@@ -25,73 +26,22 @@ class SignalingTransport {
   final Uri baseUrl;
   final Duration timeout;
 
-  Future<SignalConnection> connect(String token) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-    final uri = baseUrl
-        .resolve('/v1/signaling')
-        .replace(scheme: baseUrl.scheme == 'https' ? 'wss' : 'ws');
-    var cancelled = false;
-    try {
-      final future =
-          WebSocket.connect(
-            uri.toString(),
-            protocols: const [signalingProtocol],
-            headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
-            compression: CompressionOptions.compressionOff,
-            customClient: _NoRedirectClient(client),
-            maxPayloadLength: 4096,
-          ).then((socket) {
-            if (cancelled) {
-              unawaited(socket.close());
-              throw const SignalingFailure('timeout');
-            }
-            return socket;
-          });
-      final socket = await future.timeout(timeout);
-      if (socket.protocol != signalingProtocol) {
-        unawaited(socket.close());
-        throw const SignalingFailure('unavailable');
-      }
-      socket.pingInterval = const Duration(seconds: 15);
-      return _SocketConnection(socket, client);
-    } on WebSocketException catch (error) {
-      cancelled = true;
-      client.close(force: true);
-      throw SignalingFailure(
-        error.httpStatusCode == 401 ? 'unauthorized' : 'unavailable',
-      );
-    } on TimeoutException {
-      cancelled = true;
-      client.close(force: true);
-      throw const SignalingFailure('timeout');
-    } catch (_) {
-      cancelled = true;
-      client.close(force: true);
-      throw const SignalingFailure('unavailable');
-    }
-  }
-}
-
-// The pinned SDK's WebSocket.connect uses only openUrl on its custom client.
-// Fail closed on unexpected SDK calls instead of silently following redirects.
-class _NoRedirectClient implements HttpClient {
-  _NoRedirectClient(this.inner);
-  final HttpClient inner;
-  @override
-  Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    final request = await inner.openUrl(method, url);
-    request.followRedirects = false;
-    return request;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  Future<SignalConnection> connect(String token) async => _SocketConnection(
+    await openNativeSocket(
+      baseUrl: baseUrl,
+      path: '/v1/signaling',
+      token: token,
+      protocol: signalingProtocol,
+      maximumBytes: 4096,
+      timeout: timeout,
+    ),
+  );
 }
 
 class _SocketConnection implements SignalConnection {
-  _SocketConnection(this.socket, this.client);
-  final WebSocket socket;
-  final HttpClient client;
+  _SocketConnection(this.connection);
+  final NativeSocket connection;
+  WebSocket get socket => connection.socket;
   @override
   Stream<SignalEvent> get events => socket.map((raw) {
     try {
@@ -116,13 +66,5 @@ class _SocketConnection implements SignalConnection {
   }
 
   @override
-  Future<void> close() async {
-    try {
-      await socket.close().timeout(const Duration(seconds: 1));
-    } catch (_) {
-      // Closing is best effort; the connection is no longer authoritative locally.
-    } finally {
-      client.close(force: true);
-    }
-  }
+  Future<void> close() => connection.close();
 }

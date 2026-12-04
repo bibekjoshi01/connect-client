@@ -123,8 +123,12 @@ void main() {
       'deadline_at': '2026-12-04T10:00:30Z',
     };
     expect(CallSnapshot.fromJson(value).peerCidn, testCidn);
+    expect(
+      CallSnapshot.fromJson({...value, 'state': 'connected'}).phase,
+      CallPhase.connected,
+    );
     for (final replacement in [
-      {'state': 'connected'},
+      {'state': 'invented'},
       {'direction': 'anything'},
       {'version': 0},
       {

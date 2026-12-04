@@ -1,6 +1,6 @@
 import '../auth/auth_models.dart';
 
-enum CallPhase { inviting, ringing, accepted, ended }
+enum CallPhase { inviting, ringing, accepted, connected, ended }
 
 enum SignalingStatus { offline, connecting, ready }
 
@@ -74,6 +74,7 @@ class CallSnapshot {
     final phase = switch (value['state']) {
       'ringing' => CallPhase.ringing,
       'accepted' => CallPhase.accepted,
+      'connected' => CallPhase.connected,
       'ended' => CallPhase.ended,
       _ => throw const FormatException('Invalid call state'),
     };

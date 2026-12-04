@@ -3,9 +3,13 @@ import 'dart:io';
 
 import 'package:connect_mobile/auth/auth_models.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
+import 'package:connect_mobile/calling/voice_controller.dart';
+import 'package:connect_mobile/calling/media_transport.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/calling/signaling_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'voice_fakes.dart';
 
 Future<void> waitFor(bool Function() condition, String description) async {
   final deadline = DateTime.now().add(const Duration(seconds: 4));
@@ -126,6 +130,95 @@ void main() {
       await waitFor(() => a.call?.ended == true, 'peer disconnect');
       expect(a.call!.reason, 'disconnected');
       expect(b.call, isNull);
+    },
+    skip: fixturePath == null
+        ? 'Run make signaling-interop from connect-server.'
+        : false,
+  );
+  test(
+    'two voice controllers exchange media, mute and hang up through Go',
+    () async {
+      final fixture = jsonDecode(
+        await File(fixturePath!).readAsString(),
+      ) as Map<String, dynamic>;
+      final origin = Uri.parse(fixture['origin'] as String);
+      expect(origin.scheme, 'http');
+      expect(origin.host, '127.0.0.1');
+      final caller = AccountSession.fromJson(
+        fixture['Caller'] as Map<String, dynamic>,
+      );
+      final callee = AccountSession.fromJson(
+        fixture['Callee'] as Map<String, dynamic>,
+      );
+      final a = CallController(
+        connect: SignalingTransport(baseUrl: origin).connect,
+      );
+      final b = CallController(
+        connect: SignalingTransport(baseUrl: origin).connect,
+      );
+      final audioA = FakeAudioDevice(generate: true, payload: 0xce);
+      final audioB = FakeAudioDevice(generate: true, payload: 0x4e);
+      final voiceA = VoiceController(
+        calls: a,
+        audio: audioA,
+        session: () => caller,
+        connect: MediaTransport(origin).connect,
+      );
+      final voiceB = VoiceController(
+        calls: b,
+        audio: audioB,
+        session: () => callee,
+        connect: MediaTransport(origin).connect,
+      );
+      addTearDown(() {
+        voiceA.dispose();
+        voiceB.dispose();
+        a.dispose();
+        b.dispose();
+      });
+      a.setSession(caller);
+      b.setSession(callee);
+      await waitFor(
+        () =>
+            a.status == SignalingStatus.ready &&
+            b.status == SignalingStatus.ready,
+        'voice signaling ready',
+      );
+      await voiceA.dial(callee.profile.cidn);
+      await waitFor(
+        () =>
+            a.call?.phase == CallPhase.ringing &&
+            b.call?.phase == CallPhase.ringing &&
+            !a.busy,
+        'voice invite',
+      );
+      await voiceB.accept();
+      await waitFor(
+        () =>
+            voiceA.status == VoiceStatus.active &&
+            voiceB.status == VoiceStatus.active,
+        'two-way voice transports',
+      );
+      expect(a.call!.phase, CallPhase.connected);
+      expect(audioA.played.last[12], 0x4e);
+      expect(audioB.played.last[12], 0xce);
+      await voiceA.toggleMute();
+      await waitFor(
+        () => audioB.played.last.skip(12).every((sample) => sample == 0xff),
+        'encoded mute silence',
+      );
+      expect(voiceA.muted, isTrue);
+      await voiceB.toggleSpeaker();
+      expect(voiceB.speaker, isTrue);
+      a.end();
+      await waitFor(
+        () => a.call?.ended == true && b.call?.ended == true,
+        'voice hangup',
+      );
+      expect(audioA.current, isNull);
+      expect(audioB.current, isNull);
+      expect(a.call!.reason, 'hangup');
+      expect(b.call!.reason, 'hangup');
     },
     skip: fixturePath == null
         ? 'Run make signaling-interop from connect-server.'

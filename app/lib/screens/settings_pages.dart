@@ -195,7 +195,7 @@ class HelpScreen extends StatelessWidget {
             ),
             (
               'Are calls connected?',
-              'Call signaling connects the two apps. Voice audio and background incoming calls are not available yet.',
+              'Voice calls work while both apps are open. Grant microphone access and wait for Connected. Background incoming calls are not available yet.',
             ),
             (
               'Where is my data saved?',
@@ -224,7 +224,7 @@ class HelpScreen extends StatelessWidget {
           const Text('Version 0.1.0'),
           const SizedBox(height: 8),
           const SupportingText(
-            'Accounts and foreground call signaling are supported. Voice audio is not available yet.',
+            'Accounts and foreground voice calls are supported. Audio passes through the trusted Connect relay with TLS on each connection.',
           ),
         ],
       ),

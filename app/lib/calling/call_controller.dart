@@ -238,12 +238,25 @@ class CallController extends ChangeNotifier {
       _lost('cancelled', checkSession: false);
       return;
     }
-    final action = current.phase == CallPhase.accepted
+    final action =
+        (current.phase == CallPhase.accepted ||
+            current.phase == CallPhase.connected)
         ? 'hangup'
         : current.incoming
         ? 'reject'
         : 'cancel';
     _send(action, {'call_id': current.id!});
+  }
+
+  void showMessage(String message) {
+    _message = message;
+    _emit();
+  }
+
+  void abortAudio(String message) {
+    _lost('disconnected');
+    _message = message;
+    _emit();
   }
 
   void clearMessage() {

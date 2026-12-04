@@ -2,12 +2,14 @@ import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
+import 'package:connect_mobile/calling/media_transport.dart';
 import 'package:connect_mobile/screens/call_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
+import 'voice_fakes.dart';
 
 Future<void> tap(WidgetTester tester, String key) async {
   final finder = find.byKey(ValueKey(key));
@@ -18,7 +20,11 @@ Future<void> tap(WidgetTester tester, String key) async {
 }
 
 Future<(CallController, FakeSignalConnection, AuthController, FakeAuthApi)>
-boot(WidgetTester tester) async {
+boot(
+  WidgetTester tester, {
+  FakeAudioDevice? audio,
+  FakeMediaConnection? media,
+}) async {
   final socket = FakeSignalConnection();
   final calls = CallController(connect: (_) async => socket);
   final api = FakeAuthApi();
@@ -26,7 +32,18 @@ boot(WidgetTester tester) async {
     api: api,
     store: MemorySessionStore()..value = testSession(),
   );
-  await tester.pumpWidget(ConnectApp(auth: auth, calls: calls));
+  await tester.pumpWidget(
+    ConnectApp(
+      auth: auth,
+      calls: calls,
+      voice: fixtureVoice(
+        calls,
+        () => auth.session,
+        audio: audio,
+        media: media,
+      ),
+    ),
+  );
   await tester.pumpAndSettle();
   socket.event(const SignalEvent(type: 'ready'));
   await tester.pumpAndSettle();
@@ -74,12 +91,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Call accepted'), findsOneWidget);
-      expect(find.text('Voice audio is not available yet.'), findsOneWidget);
+      expect(find.text('Connecting audio…'), findsOneWidget);
+      expect(
+        find.text('Voice call · encrypted to the relay server'),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('mute-control')), findsNothing);
       await tap(tester, 'end-call');
       expect(socket.commands.last['type'], 'hangup');
-      expect(find.text('Call accepted'), findsOneWidget);
+      expect(find.text('Connecting audio…'), findsOneWidget);
       socket.event(
         SignalEvent(
           type: 'call',
@@ -172,6 +192,67 @@ void main() {
     expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
   });
 
+  testWidgets('connected mute and speaker buttons await native confirmation', (
+    tester,
+  ) async {
+    final audio = FakeAudioDevice(), media = FakeMediaConnection();
+    final (_, socket, _, _) = await boot(tester, audio: audio, media: media);
+    socket.event(SignalEvent(type: 'call', call: callSnapshot(incoming: true)));
+    await tester.pumpAndSettle();
+    await tap(tester, 'accept-call');
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.accepted,
+          version: 2,
+        ),
+      ),
+    );
+    socket.event(
+      SignalEvent(
+        type: 'ack',
+        requestId: socket.commands.last['request_id'],
+        callId: signalCallId,
+      ),
+    );
+    await tester.pumpAndSettle();
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.connected,
+          version: 3,
+        ),
+      ),
+    );
+    media.source.add(MediaEvent.packet(voicePacket(0)));
+    await tester.pumpAndSettle();
+    expect(find.text('Connected'), findsOneWidget);
+    await tap(tester, 'mute-control');
+    expect(audio.muted, isTrue);
+    expect(find.text('Unmute'), findsOneWidget);
+    await tap(tester, 'speaker-control');
+    expect(audio.speakerOn, isTrue);
+    expect(find.text('Speaker on'), findsOneWidget);
+    await tap(tester, 'end-call');
+    expect(socket.commands.last['type'], 'hangup');
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.ended,
+          version: 4,
+          reason: 'hangup',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(audio.current, isNull);
+  });
   for (final layout in [
     (const Size(320, 568), 3.0),
     (const Size(740, 360), 1.0),
@@ -193,6 +274,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.byKey(const ValueKey('accept-call')));
       expect(tester.takeException(), isNull);
+      await tap(tester, 'accept-call');
       socket.event(
         SignalEvent(
           type: 'call',

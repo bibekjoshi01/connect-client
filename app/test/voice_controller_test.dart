@@ -1,0 +1,288 @@
+import 'dart:async';
+
+import 'package:connect_mobile/calling/audio_device.dart';
+import 'package:connect_mobile/calling/call_controller.dart';
+import 'package:connect_mobile/calling/media_transport.dart';
+import 'package:connect_mobile/calling/signaling_models.dart';
+import 'package:connect_mobile/calling/voice_controller.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'auth_fakes.dart';
+import 'call_fakes.dart';
+import 'voice_fakes.dart';
+
+Future<void> tick() => Future<void>.delayed(Duration.zero);
+
+class VoiceFixture {
+  final socket = FakeSignalConnection();
+  final audio = FakeAudioDevice();
+  final media = FakeMediaConnection();
+  late final CallController calls;
+  late final VoiceController voice;
+  VoiceFixture({
+    Duration? timeout,
+    Future<MediaConnection> Function()? connect,
+  }) {
+    calls = CallController(connect: (_) async => socket);
+    voice = VoiceController(
+      calls: calls,
+      audio: audio,
+      session: () => testSession(),
+      connect: (_, _) async => connect == null ? media : await connect(),
+      setupTimeout: timeout ?? const Duration(seconds: 12),
+    );
+    addTearDown(() {
+      voice.dispose();
+      calls.dispose();
+    });
+  }
+  Future<void> ready() async {
+    calls.setSession(testSession());
+    await tick();
+    socket.event(const SignalEvent(type: 'ready'));
+  }
+
+  Future<void> accepted() async {
+    socket.event(SignalEvent(type: 'call', call: callSnapshot(incoming: true)));
+    await voice.accept();
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.accepted,
+          version: 2,
+        ),
+      ),
+    );
+    socket.event(
+      SignalEvent(
+        type: 'ack',
+        requestId: socket.commands.last['request_id'],
+        callId: signalCallId,
+      ),
+    );
+    await tick();
+    await tick();
+  }
+
+  Future<void> connected() async {
+    await accepted();
+    media.source.add(const MediaEvent.ready());
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.connected,
+          version: 3,
+        ),
+      ),
+    );
+    media.source.add(MediaEvent.packet(voicePacket(0)));
+    await tick();
+  }
+}
+
+void main() {
+  test('microphone never starts for ringing; active needs native audio and incoming packets', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    f.socket.event(
+      SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+    );
+    await tick();
+    expect(f.audio.starts, 0);
+    await f.accepted();
+    expect(f.audio.starts, 1);
+    expect(f.voice.status, VoiceStatus.waiting);
+    f.media.source.add(const MediaEvent.ready());
+    f.socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.connected,
+          version: 3,
+        ),
+      ),
+    );
+    expect(f.voice.status, isNot(VoiceStatus.active));
+    f.media.source.add(MediaEvent.packet(voicePacket(1)));
+    await tick();
+    expect(f.voice.status, VoiceStatus.active);
+    await f.voice.toggleMute();
+    expect(f.audio.muted, isTrue);
+    expect(f.voice.muted, isTrue);
+    await f.voice.toggleSpeaker();
+    expect(f.audio.speakerOn, isTrue);
+    expect(f.voice.speaker, isTrue);
+  });
+  test('permission denial blocks dialing and rejects an incoming call without recording', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    f.audio.allowed = false;
+    await f.voice.dial(peerCidn);
+    expect(f.socket.commands, isEmpty);
+    expect(f.audio.starts, 0);
+    f.socket.event(
+      SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+    );
+    await f.voice.accept();
+    expect(f.socket.commands.last['type'], 'reject');
+    expect(f.audio.starts, 0);
+  });
+  test(
+    'outbound and inbound queues drop stale frames instead of growing',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      await f.connected();
+      f.media.sendResult = Completer<void>();
+      for (var i = 0; i < 100; i++) {
+        f.audio.source.add(AudioEvent(signalCallId, packet: voicePacket(i)));
+      }
+      expect(f.media.sent.length, 1);
+      f.media.sendResult!.complete();
+      await tick();
+      expect(f.media.sent.length, 7);
+      expect(f.media.sent[1][3], 94);
+      f.audio.played.clear();
+      f.audio.playResult = Completer<bool>();
+      for (var i = 0; i < 100; i++) {
+        f.media.source.add(MediaEvent.packet(voicePacket(i)));
+      }
+      expect(f.audio.played.length, 1);
+      f.audio.playResult!.complete(true);
+      await tick();
+      expect(f.audio.played.length, 7);
+      expect(f.audio.played[1][3], 94);
+    },
+  );
+  test(
+    'hangup stops audio and closes media; late frames cannot restore it',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      await f.connected();
+      f.socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.ended,
+            version: 4,
+            reason: 'hangup',
+          ),
+        ),
+      );
+      await tick();
+      expect(f.audio.stopped, contains(signalCallId));
+      expect(f.media.closed, isTrue);
+      expect(f.voice.status, VoiceStatus.idle);
+      expect(f.voice.muted, isFalse);
+      f.audio.source.add(AudioEvent(signalCallId, packet: voicePacket(1)));
+      expect(f.media.sent, isEmpty);
+    },
+  );
+  test(
+    'media failure closes signaling so the remote call cannot remain orphaned',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      await f.connected();
+      f.media.source.addError(const SignalingFailure('unavailable'));
+      await Future<void>.delayed(const Duration(milliseconds: 550));
+      expect(f.voice.status, VoiceStatus.failed);
+      expect(f.calls.call!.ended, isTrue);
+      expect(f.socket.closed, isTrue);
+      expect(f.audio.stopped, contains(signalCallId));
+    },
+  );
+  test('focus/background interruption stops the microphone and call', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    await f.connected();
+    f.audio.source.add(const AudioEvent(signalCallId, error: 'interrupted'));
+    await tick();
+    expect(f.calls.call!.ended, isTrue);
+    expect(f.audio.current, isNull);
+  });
+  test('pending native start and late media attachment lose authority after hangup', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    f.audio.startResult = Completer<bool>();
+    await f.accepted();
+    f.socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.ended,
+          version: 3,
+          reason: 'hangup',
+        ),
+      ),
+    );
+    f.audio.startResult!.complete(false);
+    await tick();
+    expect(f.audio.stopped, contains(signalCallId));
+    expect(f.media.sent, isEmpty);
+    expect(f.voice.status, VoiceStatus.idle);
+  });
+  test('stalled media setup has a deadline and never retries', () async {
+    final f = VoiceFixture(timeout: const Duration(milliseconds: 20));
+    await f.ready();
+    await f.accepted();
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(f.voice.status, VoiceStatus.failed);
+    expect(f.calls.call!.ended, isTrue);
+    expect(f.audio.starts, 1);
+  });
+  test('media EOF before hangup stops capture without overwriting the final reason', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    await f.connected();
+    await f.media.close();
+    await tick();
+    expect(f.audio.current, isNull);
+    expect(f.calls.call!.ended, isFalse);
+    f.socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.ended,
+          version: 4,
+          reason: 'hangup',
+        ),
+      ),
+    );
+    expect(f.calls.call!.reason, 'hangup');
+    expect(f.voice.status, VoiceStatus.idle);
+    expect(f.socket.closed, isFalse);
+  });
+  test(
+    'a server acceptance alone cannot authorize microphone capture',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      f.socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      f.socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.accepted,
+            version: 2,
+          ),
+        ),
+      );
+      await tick();
+      expect(f.audio.starts, 0);
+      expect(f.calls.call!.ended, isTrue);
+    },
+  );
+}

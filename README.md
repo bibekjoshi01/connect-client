@@ -1,6 +1,6 @@
 # Connect Client
 
-Android application built with Flutter/Kotlin and a portable C++ foundation.
+Android VoIP application built with Flutter/Kotlin and our portable C++ audio pipeline.
 The Go API lives in [connect-server](https://github.com/bibekjoshi01/connect-server).
 
 Account authentication is connected to **https://connect.bibekjoshi01.com.np**.
@@ -12,8 +12,10 @@ After login, the app opens to Keypad, with Home and Keypad bottom tabs. Home sho
 your username and CIDN; account settings are available from the top-right button.
 Foreground call signaling supports inviting, accepting/rejecting, cancelling and
 ending calls when the updated backend is deployed. Both apps must be open.
-Voice audio, background incoming calls and the native bridge are not connected;
-notification/sound preferences remain local previews. No PostgreSQL,
+Foreground voice uses native microphone/playback and our C++ G.711/RTP pipeline
+through a trusted TLS relay. Grant microphone permission when calling/accepting.
+Background incoming calls and ringtone/notification preferences remain unimplemented.
+TLS protects each leg; this is not end-to-end encryption. No PostgreSQL,
 backend credentials or `.env` belongs in this app.
 
 ## Setup
@@ -111,5 +113,7 @@ build configuration. [AGENTS.md](AGENTS.md) contains concise coding-agent guidan
 For foreground call-control testing, first deploy the signaling backend and the
 WebSocket Nginx location in the server deployment notes. Open the app on two
 phones with different accounts, dial the other CIDN and test accept/reject, cancel
-and end. Accepted calls explicitly show that audio is not available yet. Leaving
+and end. After both audio paths attach and receive packets, the screen shows Connected.
+Test speaking both ways, mute, speaker and hang-up. Native acoustic quality and
+physical two-phone acceptance must be checked on devices. Leaving
 the app ends signaling; a disconnected call is not automatically retried.

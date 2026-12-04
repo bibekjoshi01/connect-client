@@ -1,17 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../calling/call_controller.dart';
+import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
 import '../ui/app_theme.dart';
 
 class CallScreen extends StatelessWidget {
-  const CallScreen({super.key, required this.calls});
+  const CallScreen({super.key, required this.calls, required this.voice});
   final CallController calls;
+  final VoiceController voice;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: calls,
+    listenable: Listenable.merge([calls, voice]),
     builder: (context, _) {
       final call = calls.call;
       final done = call == null || call.ended;
@@ -20,7 +24,10 @@ class CallScreen extends StatelessWidget {
       final status = switch (call?.phase) {
         CallPhase.inviting => 'Contacting…',
         CallPhase.ringing => incoming ? 'Incoming call' : 'Calling…',
-        CallPhase.accepted => 'Call accepted',
+        CallPhase.accepted || CallPhase.connected =>
+          voice.status == VoiceStatus.active
+              ? 'Connected'
+              : 'Connecting audio…',
         _ => _endText(call?.reason),
       };
       return PopScope(
@@ -81,8 +88,11 @@ class CallScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 20),
-                            const Text(
-                              'Voice audio is not available yet.',
+                            Text(
+                              voice.message ??
+                                  (done
+                                      ? 'Call finished'
+                                      : 'Voice call · encrypted to the relay server'),
                               textAlign: TextAlign.center,
                               style: TextStyle(color: Colors.white70),
                             ),
@@ -96,6 +106,43 @@ class CallScreen extends StatelessWidget {
                             ],
                           ],
                         ),
+                        if (!done && voice.status == VoiceStatus.active)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 28),
+                            child: Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 36,
+                              runSpacing: 20,
+                              children: [
+                                _CallButton(
+                                  controlKey: const ValueKey('mute-control'),
+                                  label: voice.muted ? 'Unmute' : 'Mute',
+                                  icon: voice.muted
+                                      ? CupertinoIcons.mic_slash_fill
+                                      : CupertinoIcons.mic_fill,
+                                  color: voice.muted
+                                      ? const Color(0xFF007AFF)
+                                      : const Color(0xFF344454),
+                                  onPressed: voice.controlsBusy
+                                      ? null
+                                      : () => unawaited(voice.toggleMute()),
+                                ),
+                                _CallButton(
+                                  controlKey: const ValueKey('speaker-control'),
+                                  label: voice.speaker
+                                      ? 'Speaker on'
+                                      : 'Speaker',
+                                  icon: CupertinoIcons.speaker_2_fill,
+                                  color: voice.speaker
+                                      ? const Color(0xFF007AFF)
+                                      : const Color(0xFF344454),
+                                  onPressed: voice.controlsBusy
+                                      ? null
+                                      : () => unawaited(voice.toggleSpeaker()),
+                                ),
+                              ],
+                            ),
+                          ),
                         Padding(
                           padding: const EdgeInsets.only(top: 40, bottom: 24),
                           child: done
@@ -113,7 +160,9 @@ class CallScreen extends StatelessWidget {
                                       controlKey: const ValueKey('end-call'),
                                       label: incoming
                                           ? 'Reject'
-                                          : call.phase == CallPhase.accepted
+                                          : (call.phase == CallPhase.accepted ||
+                                                call.phase ==
+                                                    CallPhase.connected)
                                           ? 'End call'
                                           : 'Cancel',
                                       icon: CupertinoIcons.phone_down_fill,
@@ -132,9 +181,11 @@ class CallScreen extends StatelessWidget {
                                         label: 'Accept',
                                         icon: CupertinoIcons.phone_fill,
                                         color: AppTheme.callColor,
-                                        onPressed: calls.busy
+                                        onPressed:
+                                            calls.busy ||
+                                                voice.permissionPending
                                             ? null
-                                            : calls.accept,
+                                            : () => unawaited(voice.accept()),
                                       ),
                                   ],
                                 ),

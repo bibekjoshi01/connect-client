@@ -5,8 +5,8 @@
 `app/lib/auth` owns the v1 HTTP client, session controller, typed account responses
 and secure-storage adapter. `app/lib/app` owns navigation and lifecycle polling;
 `screens` holds account forms, the dialer/call screen and settings; `models` holds
-local preference state; `ui` contains shared widgets. `native/` is an independent C++20
-build/linkage foundation, with no media or Flutter bridge yet.
+local preference state; `ui` contains shared widgets. `native/` owns the independent C++20 codec, RTP packetization, jitter buffering
+and loss concealment. Kotlin/JNI owns Android capture/playback and lifecycle.
 
 Account signup, CIDN/password login, profile fetch/rename, logout, recovery,
 password changes and code replacement use the server. Signup/recovery/replacement
@@ -30,7 +30,8 @@ is the initial tab and retains its input across tab changes. Home displays the r
 account username and CIDN. Favorites, recents, contacts, contact editing and blocking
 are not part of the app. Dialer input and notification/sound preference previews stay in memory and reset
 on restart/logout. Call controls use the signaling server. CIDNs throughout the UI are ten-digit strings.
-No voice audio, sounds, microphone access or notifications are implemented. Native code
+Foreground microphone capture/playback is implemented after call acceptance and
+permission. No audible ringtone or background notification delivery is implemented. Native code
 must remain independent of account storage. Retain the bundled Inter font license.
 
 ## Server contract and configuration
@@ -93,7 +94,7 @@ explicit Android process stop. Offline startup uses an unreachable local test
 endpoint; expiry uses an injected future clock without changing the phone clock.
 Those checks establish client behavior, not seven days of elapsed production time.
 The auth-only device suite deliberately disables signaling and never calls
-another account. Voice audio, notification delivery and keypad tones remain unimplemented.
+another account. Background notification delivery and keypad tones remain unimplemented.
 
 Android CI uses `:app:lintDebug` to validate the application. Running unqualified
 `lintDebug` also runs each third-party plugin's standalone checks. Secure storage
@@ -115,8 +116,8 @@ portable encoder/decoder, packet transport, jitter buffer and signal processing.
 Keep algorithms replaceable and testable through small interfaces as each part is
 implemented. Use reviewed cryptographic/protocol libraries for security rather
 than custom encryption or handshakes. Signaling alone does not establish a secure
-media path. The current native code remains a build skeleton; no audio is added
-by this decision.
+media path. The native implementation now supplies replaceable G.711 PCMU, RTP framing, jitter
+buffering and loss concealment interfaces with independent host tests.
 
 ## Foreground call control
 
@@ -129,8 +130,9 @@ the public origin alone does not establish that signaling is deployed.
 Tokens travel only in the Authorization header. Verified TLS/origin policy is
 shared with auth; redirects/compression are disabled. Socket messages are limited
 to 4 KiB, commands to 1 KiB, connection/ready/command waits to ten seconds each.
-Call state comes from versioned server events. Acceptance is distinct from media
-connectivity; there is no duration, microphone or speaker UI claiming real audio.
+Call state comes from versioned server events. Acceptance is distinct from media connectivity. Mute and speaker reflect native
+confirmation; Connected additionally requires incoming packets accepted by native
+playout. No sample duration is displayed.
 No account IDs, credentials or call payloads are logged.
 
 The app connects after account initialization and recovery-code acknowledgement.
@@ -145,7 +147,7 @@ created before a lost acknowledgement cannot remain orphaned.
 and call-screen navigation/accessibility. These do not establish deployed-server
 or two-phone acceptance. Test both directions on two accounts after deployment,
 including call rejection/cancellation, busy/unavailable peers, logout, lock/sleep
-and network loss. Background receiving and native media are separate milestones.
+and network loss. Background receiving remains a separate milestone.
 
 From the sibling server checkout, `make signaling-interop` runs the real Go
 signaling service with two actual Dart calling clients. Synthetic sessions are
@@ -153,4 +155,44 @@ passed through a private temporary fixture; no production credentials or account
 are involved. The test verifies invite/accept/hangup, reverse-direction rejection,
 caller cancellation, unavailable peers and disconnect cleanup. Without that
 fixture, `signaling_interop_test.dart` is skipped by the ordinary Flutter suite.
-This checks protocol interoperability, not PostgreSQL auth, Nginx or phone audio.
+This checks protocol interoperability, not PostgreSQL auth, Nginx or acoustic phone acceptance.
+
+## Native foreground voice
+
+Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/8553754/contracts/signaling/media-v1.md).
+Update the server and Nginx media WebSocket route before testing the current APK.
+It is a trusted WSS relay, not P2P or end-to-end encryption. No TURN, Redis, new
+server environment key or migration is needed. TCP can increase latency on poor
+networks; do not describe this initial transport as loss-independent UDP media.
+
+`native/include/connect/rtc/audio.hpp` separates codec, packet format, playout
+buffering and loss concealment. The current implementation is 8 kHz mono G.711
+mu-law, 20 ms frames, constrained RTP v2, sixteen jitter slots and a three-frame
+startup target. Missing frames repeat/decay briefly then become silence; late and
+duplicate packets are discarded and a stalled sequence is resynchronized. The
+codec was exhaustively compared against an independent G.711 reference. JNI uses
+registry-owned handles with shared lifetime, never raw pointers from Dart.
+
+Kotlin AudioRecord/AudioTrack provides device I/O and OS voice preprocessing. The
+native capture starts only after acceptance and microphone permission; PCM never
+crosses Flutter. RTP frames cross the platform channel into bounded media queues.
+Mute clears queued capture and encodes silence without changing the RTP clock.
+Speaker uses Android communication routing; advanced Bluetooth and background
+calling are not implemented. Native audio focus loss/background/Activity teardown
+stops capture and releases devices. Stale start/stop operations cannot own a new
+call. No audio is recorded to files, logs or the database.
+
+`VoiceController` bounds setup, send/receive queues and incoming-media silence.
+Media EOF stops capture immediately and waits at most 500 ms for an authoritative
+signaling end snapshot, since the two TCP streams can close in either order. A
+real failure closes signaling too, preventing orphan calls or automatic retries.
+
+The optional Go/Dart interop now also sends synthetic encoded voice both ways,
+checks mute silence and media cleanup. This exercises actual transports with a
+synthetic audio-device adapter; it does not prove Android microphone, acoustic
+echo quality or speaker routing. `make native-check`, sanitizer tests, `make
+app-check`, `make apk` and Android app lint cover their respective boundaries.
+Physical acceptance: two updated phones, separate accounts, both apps foreground;
+grant mic access, speak both ways, test mute/speaker, reject/cancel/hang-up, deny
+permission, interrupt audio focus, minimize/lock, disconnect/reconnect networks and
+repeat calls. Keep initial testing in separate rooms/headphones to assess echo.
