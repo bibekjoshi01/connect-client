@@ -38,6 +38,10 @@ class VoiceAudioHost(
         if (session?.id == id || startingId == id) stopCurrent("interrupted")
     }
 
+    fun stopForCallEnd(id: String) {
+        if (session?.id == id || startingId == id) stopCurrent(null)
+    }
+
     fun systemMute(id: String, value: Boolean) {
         if (session?.id == id) {
             session?.systemMute(value)
@@ -181,6 +185,7 @@ class VoiceAudioHost(
                     if (!prepared) {
                         startingId = null
                         starting.set(false)
+                        system.audioFailed(id)
                         result.error("unavailable", "Call audio unavailable", null)
                         return@prepareAudio
                     }
@@ -215,7 +220,10 @@ class VoiceAudioHost(
                             created?.stopNow()
                             created?.release()
                             if (session === created) session = null
-                            main.post { result.error("unavailable", "Audio unavailable", null) }
+                            main.post {
+                                system.audioFailed(id)
+                                result.error("unavailable", "Audio unavailable", null)
+                            }
                         } finally {
                             startingId = null
                             starting.set(false)
@@ -264,7 +272,10 @@ class VoiceAudioHost(
             session = null
             old?.stopNow()
             if (old != null) {
-                if (error != null) emit(old.id, "error", error)
+                if (error != null) {
+                    emit(old.id, "error", error)
+                    system.audioFailed(old.id)
+                }
                 executor.execute { old.release() }
             }
         }

@@ -21,17 +21,19 @@ class CallScreen extends StatelessWidget {
       final done = call == null || call.ended;
       final incoming =
           call?.incoming == true && call?.phase == CallPhase.ringing;
-      final status = switch (call?.phase) {
-        CallPhase.inviting => 'Contacting…',
-        CallPhase.ringing => incoming ? 'Incoming call' : 'Calling…',
-        CallPhase.accepted || CallPhase.connected =>
-          voice.status == VoiceStatus.reconnecting || calls.recovering
-              ? 'Reconnecting…'
-              : voice.status == VoiceStatus.active
-              ? 'Connected · ${formatCallDuration(voice.elapsed)}'
-              : 'Connecting audio…',
-        _ => _endText(call?.reason),
-      };
+      final status = calls.ending && !done
+          ? 'Ending call…'
+          : switch (call?.phase) {
+              CallPhase.inviting => 'Contacting…',
+              CallPhase.ringing => incoming ? 'Incoming call' : 'Calling…',
+              CallPhase.accepted || CallPhase.connected =>
+                voice.status == VoiceStatus.reconnecting || calls.recovering
+                    ? 'Reconnecting…'
+                    : voice.status == VoiceStatus.active
+                    ? 'Connected · ${formatCallDuration(voice.elapsed)}'
+                    : 'Connecting audio…',
+              _ => _endText(call?.reason),
+            };
       return PopScope(
         canPop: done,
         onPopInvokedWithResult: (didPop, _) {
@@ -175,8 +177,10 @@ class CallScreen extends StatelessWidget {
                                       icon: CupertinoIcons.phone_down_fill,
                                       color: const Color(0xFFFF453A),
                                       onPressed:
-                                          calls.busy &&
-                                              call.phase != CallPhase.inviting
+                                          calls.ending ||
+                                              calls.busy &&
+                                                  call.phase !=
+                                                      CallPhase.inviting
                                           ? null
                                           : calls.end,
                                     ),

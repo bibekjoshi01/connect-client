@@ -12,6 +12,7 @@ import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 class MainActivity : FlutterActivity() {
     private val runtime
@@ -36,7 +37,8 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        showCallOverLock(runtime.calls.intent(intent))
+        val verified = runtime.calls.intent(intent)
+        showCallOverLock(verified && runtime.calls.currentId() == intent?.getStringExtra("call_id"))
     }
 
     override fun onRequestPermissionsResult(
@@ -49,10 +51,16 @@ class MainActivity : FlutterActivity() {
         runtime.calls.permissionResult(requestCode, grantResults)
     }
 
-    private fun showCallOverLock(verified: Boolean) {
+    internal fun showCallOverLock(verified: Boolean) {
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(verified)
             setTurnScreenOn(verified)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags =
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (verified) window.addFlags(flags) else window.clearFlags(flags)
         }
     }
 
@@ -64,7 +72,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        showCallOverLock(runtime.calls.intent(intent))
+        val verified = runtime.calls.intent(intent)
+        showCallOverLock(verified && runtime.calls.currentId() == intent?.getStringExtra("call_id"))
         // Generated QA credentials must not enter the user's password manager.
         if (isQaBuild && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.decorView.importantForAutofill =
@@ -75,15 +84,19 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        val host = WeakReference(this)
+        val appContext = applicationContext
+        val qa = isQaBuild
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "connect/privacy")
             .setMethodCallHandler { call, result ->
-                if (call.method == "qaPrivacyStatus" && isQaBuild) {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                if (call.method == "qaPrivacyStatus" && qa) {
+                    val clipboard =
+                        appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     result.success(
                         mapOf(
-                            "focused" to hasWindowFocus(),
+                            "focused" to (host.get()?.hasWindowFocus() == true),
                             "secure" to
-                                ((window.attributes.flags and
+                                (((host.get()?.window?.attributes?.flags ?: 0) and
                                     WindowManager.LayoutParams.FLAG_SECURE) != 0),
                             "sensitive" to
                                 (clipboard.primaryClipDescription
@@ -104,7 +117,7 @@ class MainActivity : FlutterActivity() {
                         PersistableBundle().apply {
                             putBoolean("android.content.extra.IS_SENSITIVE", true)
                         }
-                    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                         .setPrimaryClip(clip)
                     result.success(null)
                 }

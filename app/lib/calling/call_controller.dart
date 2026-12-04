@@ -24,7 +24,8 @@ class CallController extends ChangeNotifier {
   SignalConnection? _connection;
   StreamSubscription<SignalEvent>? _subscription;
   Timer? _deadline, _retry, _resumeDeadline;
-  bool _restoring = false;
+  bool _restoring = false, _ending = false;
+  bool get ending => _ending;
   int _resumeAttempts = 0;
   bool get recovering => _restoring;
   String? _pendingId;
@@ -59,6 +60,7 @@ class CallController extends ChangeNotifier {
     _cancelResume();
     _resetTransport();
     _call = null;
+    _ending = false;
     _message = null;
     _emit();
     if (session != null) reconnect();
@@ -148,6 +150,11 @@ class CallController extends ChangeNotifier {
         _snapshot(event.call!);
       case 'ack':
         if (event.requestId != _pendingId) return;
+        if ({'reject', 'cancel', 'hangup'}.contains(_pendingType) &&
+            _call?.ended != true) {
+          _lost('unavailable');
+          return;
+        }
         if (_pendingType == 'invite' && _call?.id != event.callId) {
           _lost('unavailable');
           return;
@@ -156,6 +163,10 @@ class CallController extends ChangeNotifier {
         _emit();
       case 'error':
         if (event.requestId != _pendingId) return;
+        if ({'reject', 'cancel', 'hangup'}.contains(_pendingType)) {
+          _lost('disconnected', checkSession: false);
+          return;
+        }
         final incomingWon =
             _pendingType == 'invite' &&
             _call?.incoming == true &&
@@ -208,6 +219,7 @@ class CallController extends ChangeNotifier {
         return;
       }
     }
+    if (previous?.id != value.id) _ending = false;
     _call = value;
     if (_restoring) _cancelResume();
     _message = null;
@@ -228,6 +240,7 @@ class CallController extends ChangeNotifier {
       return;
     }
     if (busy || (_call != null && !_call!.ended)) return;
+    _ending = false;
     _call = CallSnapshot(
       version: 0,
       phase: CallPhase.inviting,
@@ -240,7 +253,8 @@ class CallController extends ChangeNotifier {
 
   void accept() {
     final current = _call;
-    if (current == null ||
+    if (_ending ||
+        current == null ||
         !current.incoming ||
         current.phase != CallPhase.ringing) {
       return;
@@ -250,15 +264,18 @@ class CallController extends ChangeNotifier {
 
   void end() {
     final current = _call;
-    if (current == null || current.ended) return;
-    if (_restoring) {
-      _lost('hangup', checkSession: false);
-      return;
-    }
-    if (current.phase == CallPhase.inviting) {
-      // An invite may have succeeded before its reply. Closing the socket ends
-      // any such server call; never retry or invent an unconfirmed call ID.
-      _lost('cancelled', checkSession: false);
+    if (current == null || current.ended || _ending) return;
+    _ending = true;
+    if (_restoring ||
+        busy ||
+        _status != SignalingStatus.ready ||
+        current.phase == CallPhase.inviting) {
+      // Unknown command outcomes are terminal. Never retry a mutation or keep
+      // capture running while waiting for connectivity to return.
+      _lost(
+        current.phase == CallPhase.inviting ? 'cancelled' : 'hangup',
+        checkSession: false,
+      );
       return;
     }
     final action =
@@ -389,7 +406,7 @@ class CallController extends ChangeNotifier {
     _cancelResume();
     _resetTransport();
     if (_call != null && !_call!.ended) _call = _call!.end(reason);
-    _message = reason == 'cancelled'
+    _message = {'cancelled', 'hangup'}.contains(reason)
         ? null
         : reason == 'timeout'
         ? 'Could not confirm the call. Reconnect before trying again.'

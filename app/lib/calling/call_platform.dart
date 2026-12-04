@@ -30,7 +30,7 @@ class CallPlatform {
   Completer<String?>? _registration;
   void Function(bool)? onForeground;
   int _epoch = 0;
-  bool _disposed = false, _foreground = true;
+  bool _disposed = false, _foreground = true, _idleCleared = false;
   void bind(CallController calls, VoiceController voice) {
     _calls = calls;
     _voice = voice;
@@ -86,7 +86,6 @@ class CallPlatform {
       return;
     }
     if (action['action'] == 'answer' && (!_foreground || _calls!.busy)) return;
-    if (action['action'] == 'end' && _calls!.busy) return;
     _pending = null;
     switch (action['action']) {
       case 'answer':
@@ -116,10 +115,16 @@ class CallPlatform {
     final call = _calls?.call;
     if (call?.id == null) {
       _endPresentation();
+      if (_calls?.status == SignalingStatus.ready && !_idleCleared) {
+        _idleCleared = true;
+        unawaited(_quiet(() => _channel.invokeMethod<void>('verifiedIdle')));
+      }
       return;
     }
+    _idleCleared = false;
     _presented = call!.id;
-    final key = '${call.id}:${call.version}:${call.phase}:${_voice?.status}';
+    final key =
+        '${call.id}:${call.version}:${call.phase}:${_voice?.status}:${_calls?.ending}';
     if (key == _lastUpdate) return;
     _lastUpdate = key;
     unawaited(
@@ -129,7 +134,7 @@ class CallPlatform {
           'username': call.peerUsername,
           'cidn': call.peerCidn,
           'incoming': call.incoming,
-          'state': call.phase.name,
+          'state': _calls?.ending == true ? 'ended' : call.phase.name,
           'audio_active': _voice?.status == VoiceStatus.active,
           'deadline_ms':
               call.deadline?.millisecondsSinceEpoch ??
@@ -182,9 +187,11 @@ class CallPlatform {
     if (current?.token != _token) {
       _token = current?.token;
       _invalidateRegistration();
+      _idleCleared = false;
       if (current == null) {
         _pending = null;
         _endPresentation();
+        unawaited(_quiet(() => _channel.invokeMethod<void>('verifiedIdle')));
       }
     }
     if (current == null ||

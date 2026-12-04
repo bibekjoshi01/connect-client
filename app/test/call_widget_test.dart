@@ -11,6 +11,18 @@ import 'auth_fakes.dart';
 import 'call_fakes.dart';
 import 'voice_fakes.dart';
 
+void resumeApp(WidgetTester tester) {
+  if (tester.binding.lifecycleState == AppLifecycleState.paused) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  }
+  if (tester.binding.lifecycleState == AppLifecycleState.hidden) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  }
+  if (tester.binding.lifecycleState != AppLifecycleState.resumed) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+}
+
 Future<void> tap(WidgetTester tester, String key) async {
   final finder = find.byKey(ValueKey(key));
   await tester.ensureVisible(finder);
@@ -49,6 +61,7 @@ boot(
   await tester.pumpAndSettle();
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
+    resumeApp(tester);
     await tester.pump();
   });
   return (calls, socket, auth, api);
@@ -99,7 +112,7 @@ void main() {
       expect(find.byKey(const ValueKey('mute-control')), findsNothing);
       await tap(tester, 'end-call');
       expect(socket.commands.last['type'], 'hangup');
-      expect(find.text('Connecting audio…'), findsOneWidget);
+      expect(find.text('Ending call…'), findsOneWidget);
       socket.event(
         SignalEvent(
           type: 'call',
@@ -140,7 +153,7 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, 'end-call');
       expect(socket.commands.last['type'], 'cancel');
-      expect(find.text('Calling…'), findsOneWidget);
+      expect(find.text('Ending call…'), findsOneWidget);
       socket.event(
         SignalEvent(
           type: 'call',
@@ -191,6 +204,77 @@ void main() {
     expect(socket.closed, isTrue);
     expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
   });
+
+  testWidgets(
+    'ongoing voice survives pause and closes idle signaling after a background hangup',
+    (tester) async {
+      final audio = FakeAudioDevice(), media = FakeMediaConnection();
+      final (calls, socket, _, _) = await boot(
+        tester,
+        audio: audio,
+        media: media,
+      );
+      socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'accept-call');
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.accepted,
+            version: 2,
+          ),
+        ),
+      );
+      socket.event(
+        SignalEvent(
+          type: 'ack',
+          requestId: socket.commands.last['request_id'],
+          callId: signalCallId,
+        ),
+      );
+      await tester.pumpAndSettle();
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.connected,
+            version: 3,
+          ),
+        ),
+      );
+      media.source.add(MediaEvent.packet(voicePacket(0)));
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(socket.closed, isFalse);
+      expect(audio.current, signalCallId);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.ended,
+            version: 4,
+            reason: 'hangup',
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(audio.current, isNull);
+      expect(socket.closed, isTrue);
+      expect(calls.call?.reason, 'hangup');
+      await tester.pumpWidget(const SizedBox.shrink());
+      resumeApp(tester);
+      await tester.pump();
+    },
+  );
 
   testWidgets('connected mute and speaker buttons await native confirmation', (
     tester,

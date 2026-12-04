@@ -100,7 +100,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> accept() async {
-    if (_disposed || permissionPending) return;
+    if (_disposed || permissionPending || calls.ending) return;
     final current = calls.call;
     final token = session()?.token;
     if (current == null ||
@@ -112,6 +112,7 @@ class VoiceController extends ChangeNotifier {
     if (_disposed ||
         calls.call?.id != current.id ||
         calls.call?.phase != CallPhase.ringing ||
+        calls.ending ||
         session()?.token != token) {
       return;
     }
@@ -130,7 +131,7 @@ class VoiceController extends ChangeNotifier {
     if (_disposed) return;
     final call = calls.call;
     final current = session();
-    if (call == null || call.ended) {
+    if (call == null || call.ended || calls.ending) {
       _consentId = _outgoingConsent = _consentToken = null;
     } else if (call.phase == CallPhase.ringing) {
       if (!call.incoming &&
@@ -144,6 +145,7 @@ class VoiceController extends ChangeNotifier {
     }
     if (call == null ||
         call.ended ||
+        calls.ending ||
         current == null ||
         (call.phase != CallPhase.accepted &&
             call.phase != CallPhase.connected)) {

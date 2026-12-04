@@ -159,7 +159,6 @@ void main() {
     ack(socket);
     calls.end();
     expect(socket.commands.last['type'], 'reject');
-    ack(socket);
     socket.event(
       SignalEvent(
         type: 'call',
@@ -171,6 +170,7 @@ void main() {
         ),
       ),
     );
+    ack(socket);
     calls.invite(peerCidn);
     const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     socket.event(
@@ -188,6 +188,16 @@ void main() {
     );
     calls.end();
     expect(socket.commands.last['type'], 'cancel');
+  });
+
+  test('a terminal acknowledgement without the required end snapshot closes the call', () async {
+    final (calls, socket) = await ready();
+    socket.event(SignalEvent(type: 'call', call: callSnapshot(incoming: true)));
+    calls.end();
+    ack(socket);
+    expect(calls.call!.ended, isTrue);
+    expect(socket.closed, isTrue);
+    expect(socket.commands.length, 1);
   });
 
   test('busy/unavailable errors terminate only the pending draft', () async {

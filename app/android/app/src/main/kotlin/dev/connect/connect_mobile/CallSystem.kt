@@ -82,6 +82,12 @@ class CallSystem(private val app: ConnectApplication) {
         }
     }
 
+    internal fun audioFailed(id: String) {
+        if (current?.id != id) return
+        action(id, "platform_error")
+        end(id)
+    }
+
     fun pushTokenChanged() {
         channel?.invokeMethod("pushTokenChanged", null)
     }
@@ -116,6 +122,7 @@ class CallSystem(private val app: ConnectApplication) {
 
     fun attach(value: Activity) {
         activity = value
+        if (current != null) (value as? MainActivity)?.showCallOverLock(true)
         channel?.invokeMethod("foreground", true)
     }
 
@@ -159,6 +166,14 @@ class CallSystem(private val app: ConnectApplication) {
                     // must release the previous isolate's native call resources.
                     current?.let { end(it.id) }
                     result.success(activity != null)
+                }
+                "verifiedIdle" -> {
+                    if (current == null) {
+                        ringingHint = null
+                        manager.cancel(INCOMING_ID)
+                        (activity as? MainActivity)?.showCallOverLock(false)
+                    }
+                    result.success(null)
                 }
                 "isForeground" -> result.success(activity != null)
                 "action" -> {
@@ -259,21 +274,22 @@ class CallSystem(private val app: ConnectApplication) {
                         }
                 } catch (_: Exception) {}
         } else stopRingback()
+        (activity as? MainActivity)?.showCallOverLock(true)
         manager.cancel(INCOMING_ID)
         manager.notify(ONGOING_ID, notification(current!!))
-        if (call.incoming && call.state == "ringing")
+        if (call.state == "ringing" || call.state == "accepted")
             main.postDelayed(
                 {
                     if (
                         current?.id == call.id &&
-                            current?.state == "ringing" &&
+                            current?.state == call.state &&
                             System.currentTimeMillis() >= call.deadline
                     ) {
                         action(call.id, "end")
                         end(call.id)
                     }
                 },
-                (call.deadline - System.currentTimeMillis()).coerceIn(0, 30000),
+                (call.deadline - System.currentTimeMillis()).coerceIn(0, 120000),
             )
     }
 
@@ -423,6 +439,7 @@ class CallSystem(private val app: ConnectApplication) {
         if (kind !in setOf("open", "answer", "end")) return false
         pendingAction = mapOf("call_id" to id, "action" to kind)
         channel?.invokeMethod("actionAvailable", null)
+        if (kind == "end" && current?.id == id) end(id)
         return true
     }
 
@@ -449,8 +466,9 @@ class CallSystem(private val app: ConnectApplication) {
             manager.cancel(INCOMING_ID)
         }
         if (current?.id != id) return
-        app.audio?.interrupt(id)
         current = null
+        app.audio?.stopForCallEnd(id)
+        (activity as? MainActivity)?.showCallOverLock(false)
         active = false
         telecomActive = false
         stopRingback()

@@ -227,3 +227,15 @@ Real Go/Dart interoperability tests also interrupt both media and signaling sock
 verify that the call ID and mute/speaker choices survive, require fresh incoming
 media before Connected, then check normal hang-up. These tests do not simulate
 radio handover, actual phone hardware or FCM delivery; verify those on two devices.
+
+Only a server-verified live call may enable Android display-over-lock-screen flags;
+push alone cannot expose account/recovery screens over the keyguard. Ending a call
+clears those flags. Authenticated idle signaling cancels stale unverified hints.
+Native hang-up, setup expiry and audio failure also release the service/wake locks
+without waiting for Dart; call-end races invalidate pending capture generations.
+
+Local End/Reject/Cancel invalidates capture consent and stops native audio immediately;
+Ending call waits only for server confirmation. An unknown command outcome closes
+the transport instead of replaying a mutation. Native notification hang-up works
+without waiting for Dart to respond. Normal call ending is distinct from native
+failure, so it cannot accidentally trigger recovery or an audio error.

@@ -205,6 +205,23 @@ void main() {
     },
   );
   test(
+    'local hangup stops capture before waiting for a server acknowledgement',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      await f.connected();
+      f.calls.end();
+      expect(f.calls.call!.ended, isFalse);
+      expect(f.calls.ending, isTrue);
+      expect(f.audio.current, isNull);
+      expect(f.voice.status, VoiceStatus.idle);
+      expect(f.socket.commands.last['type'], 'hangup');
+      await tick();
+      expect(f.media.closed, isTrue);
+    },
+  );
+
+  test(
     'hangup stops audio and closes media; late frames cannot restore it',
     () async {
       final f = VoiceFixture();

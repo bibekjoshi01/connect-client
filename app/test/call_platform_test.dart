@@ -90,6 +90,43 @@ void main() {
   }
 
   testWidgets(
+    'verified idle cancels stale push hints once without inventing a call',
+    (tester) async {
+      final commands = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        commands.add(call.method);
+        return null;
+      });
+      final socket = FakeSignalConnection();
+      final calls = CallController(connect: (_) async => socket);
+      final voice = fixtureVoice(calls, () => testSession());
+      final platform = CallPlatform(channel: channel, enabled: true)
+        ..bind(calls, voice);
+      calls.setSession(testSession());
+      await tester.pump();
+      platform.update();
+      await tester.pump();
+      expect(commands.where((c) => c == 'verifiedIdle'), isEmpty);
+      socket.event(const SignalEvent(type: 'ready'));
+      platform.update();
+      platform.update();
+      await tester.pump();
+      expect(commands.where((c) => c == 'verifiedIdle').length, 1);
+      expect(commands.where((c) => c == 'update'), isEmpty);
+      platform.dispose();
+      voice.dispose();
+      calls.dispose();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
     'logout ends Android presentation and cancels in-flight token lookup',
     (tester) async {
       final pending = Completer<String?>();
