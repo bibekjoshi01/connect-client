@@ -229,3 +229,37 @@ Future<bool> confirmAction(
       ),
     ) ??
     false;
+
+/// A quiet centered message for empty lists.
+class EmptyMessage extends StatelessWidget {
+  const EmptyMessage({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+  final IconData icon;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
+      child: Column(
+        children: [
+          Icon(icon, size: 40, color: colors.onSurfaceVariant),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          SupportingText(message, center: true),
+        ],
+      ),
+    );
+  }
+}

@@ -1,7 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
+import '../app/connect_scope.dart';
+import '../models/call_drivers.dart';
 import '../ui/components.dart';
 
 class MyCallIdScreen extends StatelessWidget {
@@ -38,6 +41,22 @@ class MyCallIdScreen extends StatelessWidget {
           SurfaceCard(
             child: Column(
               children: [
+                // Dark modules on white in both themes so any scanner reads it.
+                Container(
+                  key: const ValueKey('cidn-qr'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: QrImageView(
+                    data: cidn,
+                    size: 184,
+                    backgroundColor: Colors.white,
+                    semanticsLabel: 'QR code for CIDN $cidn',
+                  ),
+                ),
+                const SizedBox(height: 16),
                 SelectableText(
                   cidn,
                   textAlign: TextAlign.center,
@@ -72,7 +91,7 @@ class MyCallIdScreen extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           const SupportingText(
-            'Use this CIDN to log in. Your username can change; your CIDN stays permanent. A CIDN is not a password.',
+            'People can scan this code or enter your CIDN to add you. Use this CIDN to log in. Your username can change; your CIDN stays permanent. A CIDN is not a password.',
           ),
         ],
       ),
@@ -191,15 +210,15 @@ class HelpScreen extends StatelessWidget {
             ),
             (
               'How do I make a call?',
-              'Enter or paste a CIDN on the dialer, then tap the call button. In this design preview, this opens sample call controls without contacting anyone.',
+              'Enter or paste a CIDN on the keypad, or tap someone in Recents, Contacts or your Home favorites. With demo calls on, the call is simulated: it rings and connects without contacting anyone.',
             ),
             (
               'Are calls connected?',
-              'The dialer and call controls are currently a preview. Only account actions communicate with the server.',
+              'Not yet. Calls are simulated in demo mode, and with demo calls off they end as not connected. Only account actions communicate with the server.',
             ),
             (
               'Where is my data saved?',
-              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Dialer input and preview preferences stay in memory.',
+              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Contacts, call history, keypad input and preferences stay in memory on this device and are cleared when you log out or restart the app.',
             ),
             (
               'Can I move to another device?',
@@ -257,6 +276,19 @@ class PrivacyScreen extends StatelessWidget {
               ],
             ),
           ),
+          SectionLabel('Contacts and calls'),
+          SurfaceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Kept on this device'),
+                SizedBox(height: 12),
+                SupportingText(
+                  'Contacts and call history are not uploaded. They stay in memory and are cleared when you log out or restart the app. Blocking hides a contact’s calls on this device only.',
+                ),
+              ],
+            ),
+          ),
           SectionLabel('Device access'),
           SurfaceCard(
             child: Column(
@@ -274,4 +306,96 @@ class PrivacyScreen extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Demo calling controls. Real calling is not connected yet.
+class CallingScreen extends StatelessWidget {
+  const CallingScreen({super.key});
+
+  Future<void> _reset(BuildContext context) async {
+    final reset = await confirmAction(
+      context,
+      title: 'Reset demo data?',
+      message: 'Sample contacts and call history are restored on this device. Your account is not affected.',
+      action: 'Reset',
+    );
+    if (!reset || !context.mounted) return;
+    final session = ConnectScope.sessionOf(context);
+    if (session.inCall) session.end();
+    ConnectScope.storeOf(context).resetDemoData(DateTime.now());
+    session.replaceDriver(driverForDemoMode(true));
+    showFeedback(context, 'Demo data restored');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ConnectScope.storeOf(context);
+    final session = ConnectScope.sessionOf(context);
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      backgroundColor: colors.surfaceContainerLowest,
+      appBar: AppBar(
+        backgroundColor: colors.surfaceContainerLowest,
+        title: const Text('Calling'),
+      ),
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([store, session]),
+          builder: (context, _) {
+            final driver = session.driver;
+            return PageContent(
+              children: [
+                const SupportingText(
+                  'Connect can’t place real calls yet. Demo calls let you try the call screen, Recents and Contacts with sample people.',
+                ),
+                const SectionLabel('Demo'),
+                SurfaceCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      SwitchListTile.adaptive(
+                        key: const ValueKey('demo-mode'),
+                        title: const Text('Demo calls'),
+                        subtitle: const Text(
+                          'Calls ring and connect on a timer. Turn off to see how calls behave without a connection.',
+                        ),
+                        value: store.demoMode,
+                        onChanged: (value) {
+                          store.setDemoMode(value);
+                          session.replaceDriver(driverForDemoMode(value));
+                        },
+                      ),
+                      const Divider(indent: 16, height: .5),
+                      ListTile(
+                        key: const ValueKey('simulate-incoming'),
+                        enabled: driver is DemoCallDriver && !session.inCall,
+                        title: const Text('Simulate incoming call'),
+                        subtitle: const Text('From a sample contact'),
+                        onTap: () => (driver as DemoCallDriver).simulate(
+                          DemoScenario.incomingCall,
+                        ),
+                      ),
+                      const Divider(indent: 16, height: .5),
+                      ListTile(
+                        key: const ValueKey('reset-demo'),
+                        title: Text(
+                          'Reset demo data',
+                          style: TextStyle(color: colors.error),
+                        ),
+                        onTap: () => _reset(context),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                const SupportingText(
+                  'Sample contacts use fictional CIDNs, not real accounts. Contacts and call history stay in memory on this device and are cleared when you log out or restart the app.',
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }

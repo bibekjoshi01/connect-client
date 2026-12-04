@@ -5,7 +5,7 @@ for current behavior, toolchains and the pinned server API.
 
 - Keep Flutter presentation in `app/lib`, Android platform code in `app/android` and portable C++20 in `native/`.
 - Keep standard Flutter/CMake layouts and one root Makefile. Avoid speculative modules and abstractions.
-- Account auth uses the deployed v1 API. Signed-in navigation has Keypad and Home tabs with settings; Home shows the real username/CIDN. Calling/preferences remain previews; do not claim real audio, calls or native integration.
+- Account auth uses the deployed v1 API. Signed-in navigation has Keypad, Recents, Contacts and Home tabs with settings; Home shows the real username/CIDN. Contacts, history and preferences are in-memory; calls are simulated in demo mode behind `CallDriver`. Do not claim real audio, calls or native integration. Sample contacts are fictional.
 - `app/lib/auth` owns bounded HTTP requests, secure session persistence and session lifecycle. Recovery codes stay in memory only until acknowledged. Never persist passwords or codes.
 - The app owns and disposes its auth controller. Do not retry account mutations automatically, extend session expiry or sign out a valid session merely because a password endpoint returned 401.
 - Verify saved sessions on startup, expiry on a timer, and revocation on resume/foreground polling. Ignore stale validation responses after a new auth mutation.

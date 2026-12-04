@@ -3,6 +3,12 @@ import 'package:connect_mobile/auth/auth_controller.dart';
 
 import 'auth_fakes.dart';
 
+import 'package:connect_mobile/app/connect_scope.dart';
+import 'package:connect_mobile/models/call_drivers.dart';
+import 'package:connect_mobile/models/call_log.dart';
+import 'package:connect_mobile/models/call_session.dart';
+import 'package:connect_mobile/models/connect_store.dart';
+import 'package:connect_mobile/models/sample_data.dart';
 import 'package:connect_mobile/screens/call_preview_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,6 +46,31 @@ Future<void> enterPreview(WidgetTester tester, {String name = 'alice'}) async {
   await tapVisible(tester, find.byKey(const ValueKey('submit-account')));
   await tapVisible(tester, find.byKey(const ValueKey('saved-codes')));
   await tapVisible(tester, find.byKey(const ValueKey('continue-after-codes')));
+}
+
+/// Shows the call screen over a demo store and session the test controls.
+Future<(ConnectStore, CallSession, DemoCallDriver)> pumpCall(
+  WidgetTester tester, {
+  bool demo = true,
+}) async {
+  // Empty history so the calls made here are the newest entries.
+  final store = ConnectStore(contacts: sampleContacts());
+  final driver = DemoCallDriver(incomingCidn: '3017724416');
+  final session = CallSession(
+    driver: demo ? driver : OfflineCallDriver(),
+    clock: () => tester.binding.clock.now(),
+    onCallEnded: store.addCallEntry,
+  );
+  addTearDown(session.dispose);
+  addTearDown(store.dispose);
+  await tester.pumpWidget(
+    ConnectScope(
+      store: store,
+      session: session,
+      child: const MaterialApp(home: CallPreviewScreen()),
+    ),
+  );
+  return (store, session, driver);
 }
 
 Future<void> menu(WidgetTester tester, String key) =>
@@ -282,23 +313,100 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final state in PreviewCallState.values) {
-    testWidgets('call scenario ${state.name} stays presentation-only', (
+  testWidgets('demo call rings, connects, counts time and is logged', (
+    tester,
+  ) async {
+    final (store, session, _) = await pumpCall(tester);
+    session.start(sampleCallId);
+    await tester.pump();
+    expect(find.text('Calling…'), findsOneWidget);
+    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.text('Demo call'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Ringing…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(session.phase, CallPhase.active);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('00:03'), findsOneWidget);
+    await tapVisible(tester, find.byKey(const ValueKey('end-call')));
+    expect(find.text('Call ended'), findsOneWidget);
+    expect(store.callLog.first.cidn, sampleCallId);
+    expect(store.callLog.first.outcome, CallOutcome.answered);
+    await tapVisible(tester, find.byKey(const ValueKey('call-again')));
+    expect(find.text('Calling…'), findsOneWidget);
+    session.end();
+    await tester.pump();
+  });
+
+  testWidgets('incoming demo calls can be accepted or declined', (
+    tester,
+  ) async {
+    final (store, session, driver) = await pumpCall(tester);
+    driver.simulate(DemoScenario.incomingCall);
+    await tester.pump();
+    expect(find.text('Incoming voice call'), findsOneWidget);
+    expect(find.text('Maya Chen'), findsOneWidget);
+    await tapVisible(tester, find.byKey(const ValueKey('accept-call')));
+    expect(session.phase, CallPhase.active);
+    session.end();
+    await tester.pump();
+    session.reset();
+    driver.simulate(DemoScenario.incomingCall);
+    await tester.pump();
+    await tapVisible(tester, find.byKey(const ValueKey('end-call')));
+    expect(find.text('Call declined'), findsOneWidget);
+    expect(store.callLog.first.outcome, CallOutcome.declined);
+  });
+
+  for (final scenario in [
+    DemoScenario.busy,
+    DemoScenario.noAnswer,
+    DemoScenario.reconnecting,
+    DemoScenario.poorConnection,
+    DemoScenario.remoteHangUp,
+  ]) {
+    testWidgets('demo scenario ${scenario.name} is shown from the menu', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: CallPreviewScreen(callId: sampleCallId, initialState: state),
+      final (_, session, _) = await pumpCall(tester);
+      session.start(sampleCallId);
+      final beforeAnswer =
+          scenario == DemoScenario.busy || scenario == DemoScenario.noAnswer;
+      await tester.pump(Duration(seconds: beforeAnswer ? 1 : 3));
+      await tapVisible(tester, find.byKey(const ValueKey('demo-scenarios')));
+      await tapVisible(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is PopupMenuItem<DemoScenario> && w.value == scenario,
         ),
       );
-      expect(find.text('Not connected'), findsOneWidget);
-      if (state == PreviewCallState.incoming) {
-        await tapVisible(tester, find.byKey(const ValueKey('accept-call')));
-        expect(find.text('00:24 · Sample duration'), findsOneWidget);
+      final status = tester
+          .widget<Text>(find.byKey(const ValueKey('call-status')))
+          .data;
+      expect(status, switch (scenario) {
+        DemoScenario.busy => 'Line busy',
+        DemoScenario.noAnswer => 'No answer',
+        DemoScenario.reconnecting => 'Reconnecting…',
+        DemoScenario.remoteHangUp => 'Call ended',
+        _ => isNotEmpty,
+      });
+      if (scenario == DemoScenario.poorConnection) {
+        expect(find.text('Poor connection'), findsOneWidget);
       }
+      session.end();
+      await tester.pump(const Duration(seconds: 4));
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('without demo calls, calls end as not connected', (tester) async {
+    final (store, session, _) = await pumpCall(tester, demo: false);
+    session.start(sampleCallId);
+    await tester.pumpAndSettle();
+    expect(find.text('Not connected to Connect'), findsOneWidget);
+    expect(find.text('Call preview'), findsOneWidget);
+    expect(store.callLog.first.outcome, CallOutcome.notConnected);
+  });
 
   for (final layout in [
     (const Size(320, 568), 3.0),
@@ -313,21 +421,26 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      for (final state in PreviewCallState.values) {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: CallPreviewScreen(
-              key: ValueKey(state),
-              callId: sampleCallId,
-              name: 'Maya Chen',
-              initialState: state,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+      final (_, session, driver) = await pumpCall(tester);
+      Future<void> check() async {
+        await tester.pump();
         expect(tester.takeException(), isNull);
         expect(find.text('Not connected'), findsOneWidget);
       }
+
+      driver.simulate(DemoScenario.incomingCall);
+      await check();
+      session.accept();
+      await check();
+      driver.simulate(DemoScenario.reconnecting);
+      await check();
+      session.end();
+      await check();
+      session.reset();
+      session.start('3024419908');
+      await check();
+      driver.simulate(DemoScenario.busy);
+      await check();
     });
   }
 
@@ -347,6 +460,18 @@ void main() {
       expect(tester.takeException(), isNull);
       await tapVisible(tester, find.byKey(const ValueKey('home-tab')));
       expect(tester.takeException(), isNull);
+      await tapVisible(tester, find.byKey(const ValueKey('recents-tab')));
+      await tapVisible(tester, find.byKey(const ValueKey('filter-missed')));
+      expect(tester.takeException(), isNull);
+      await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
+      await tapVisible(tester, find.text('Maya Chen'));
+      expect(tester.takeException(), isNull);
+      await tapVisible(tester, find.byKey(const ValueKey('edit-contact')));
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tapVisible(tester, find.byKey(const ValueKey('keypad-tab')));
       await dial(tester, sampleCallId);
       await tapVisible(tester, find.byKey(const ValueKey('preview-call')));
@@ -362,6 +487,7 @@ void main() {
         'Notifications & sounds',
         'Privacy & device',
         'Help & feedback',
+        'Calling',
       ]) {
         await tapVisible(tester, find.text(page));
         expect(tester.takeException(), isNull);

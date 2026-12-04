@@ -8,10 +8,12 @@ Create an account, save its CIDN and recovery codes, then log in with CIDN and
 password. Sessions persist securely for up to seven days. Logging in on another
 device revokes the previous session.
 
-After login, the app opens to Keypad, with Home and Keypad bottom tabs. Home shows
-your username and CIDN; account settings are available from the top-right button.
-Call controls and notification/sound preferences
-are still local previews.
+After login, the app opens to Keypad, with Keypad, Recents, Contacts and Home
+bottom tabs. Home shows your username, CIDN (with a QR code) and favorite contacts;
+account settings are available from the top-right button. Contacts, call history and
+preferences are kept in memory on the device and cleared on logout or restart. Calls
+are simulated in demo mode (Settings → Calling, on by default); with demo calls off
+they end as not connected.
 Real calling, audio and the native bridge are not connected. No PostgreSQL,
 backend credentials or `.env` belongs in this app.
 

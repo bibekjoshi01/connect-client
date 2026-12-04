@@ -4,6 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 
 import '../models/app_preferences.dart';
+import '../models/call_drivers.dart';
+import '../models/call_session.dart';
+import '../models/connect_store.dart';
+import '../screens/call_preview_screen.dart';
+import '../screens/contacts_screen.dart';
+import '../screens/recents_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/new_call_screen.dart';
 import '../screens/profile_screen.dart';
@@ -14,6 +20,7 @@ import '../screens/auth_screen.dart';
 import '../screens/recovery_codes_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/components.dart';
+import 'connect_scope.dart';
 
 class ConnectApp extends StatefulWidget {
   const ConnectApp({super.key, this.auth});
@@ -26,6 +33,12 @@ class ConnectApp extends StatefulWidget {
 
 class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   late final AuthController _auth;
+  // Contacts, history and the call live in memory only.
+  late final ConnectStore _store = ConnectStore.demo(DateTime.now());
+  late final CallSession _session = CallSession(
+    driver: driverForDemoMode(_store.demoMode),
+    onCallEnded: _store.addCallEntry,
+  );
   final _navigator = GlobalKey<NavigatorState>();
   ThemeMode _themeMode = ThemeMode.light;
   Timer? _validation;
@@ -55,6 +68,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     final codes = _auth.pendingCodes != null;
     final closeRoutes =
         (_lastToken != null && token != _lastToken) || (codes && !_hadCodes);
+    if (_lastToken != null && token == null) _signedOut();
     _lastToken = token;
     _hadCodes = codes;
     if (closeRoutes) {
@@ -65,6 +79,13 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       });
     }
     setState(() {});
+  }
+
+  /// Signing out ends any call and clears local data for the next account.
+  void _signedOut() {
+    if (_session.inCall) _session.end();
+    _store.resetDemoData(DateTime.now());
+    _session.replaceDriver(driverForDemoMode(_store.demoMode));
   }
 
   @override
@@ -78,6 +99,8 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_changed);
     _auth.dispose();
+    _session.dispose();
+    _store.dispose();
     super.dispose();
   }
 
@@ -135,14 +158,18 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    navigatorKey: _navigator,
-    title: 'Connect',
-    debugShowCheckedModeBanner: false,
-    theme: AppTheme.light(),
-    darkTheme: AppTheme.dark(),
-    themeMode: _themeMode,
-    home: Builder(builder: _home),
+  Widget build(BuildContext context) => ConnectScope(
+    store: _store,
+    session: _session,
+    child: MaterialApp(
+      navigatorKey: _navigator,
+      title: 'Connect',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: _themeMode,
+      home: Builder(builder: _home),
+    ),
   );
 }
 
@@ -169,8 +196,46 @@ class _AppHome extends StatefulWidget {
 }
 
 class _AppHomeState extends State<_AppHome> {
+  static const _keypad = 0;
+  static const _recents = 1;
+  static const _contacts = 2;
   final _preferences = AppPreferences();
-  int _selectedPage = 0;
+  int _selectedPage = _keypad;
+  CallSession? _session;
+  CallPhase? _lastPhase;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = ConnectScope.sessionOf(context);
+    if (!identical(session, _session)) {
+      _session?.removeListener(_onSession);
+      _session = session..addListener(_onSession);
+      _lastPhase = session.phase;
+    }
+  }
+
+  @override
+  void dispose() {
+    _session?.removeListener(_onSession);
+    super.dispose();
+  }
+
+  /// Shows an incoming call wherever the person is in the app.
+  void _onSession() {
+    final phase = _session!.phase;
+    final ringing = phase == CallPhase.incoming && _lastPhase != phase;
+    _lastPhase = phase;
+    if (ringing && mounted) openCallScreen(context);
+  }
+
+  void _select(int page) {
+    if (page == _selectedPage) return;
+    if (page == _recents || _selectedPage == _recents) {
+      ConnectScope.storeOf(context).markMissedSeen();
+    }
+    setState(() => _selectedPage = page);
+  }
 
   void _settings() => Navigator.of(context).push<void>(
     MaterialPageRoute(
@@ -189,9 +254,9 @@ class _AppHomeState extends State<_AppHome> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: _selectedPage == 0,
+    canPop: _selectedPage == _keypad,
     onPopInvokedWithResult: (didPop, _) {
-      if (!didPop && _selectedPage != 0) setState(() => _selectedPage = 0);
+      if (!didPop) _select(_keypad);
     },
     child: Scaffold(
       appBar: AppBar(
@@ -218,12 +283,19 @@ class _AppHomeState extends State<_AppHome> {
                   ),
                 ],
               ),
+            const OngoingCallBanner(),
             Expanded(
               child: IndexedStack(
                 index: _selectedPage,
                 children: [
                   const NewCallScreen(key: ValueKey('dialer'), embedded: true),
-                  HomeScreen(username: widget.username, cidn: widget.cidn),
+                  const RecentsScreen(),
+                  const ContactsScreen(),
+                  HomeScreen(
+                    username: widget.username,
+                    cidn: widget.cidn,
+                    onBrowseContacts: () => _select(_contacts),
+                  ),
                 ],
               ),
             ),
@@ -232,33 +304,60 @@ class _AppHomeState extends State<_AppHome> {
       ),
       bottomNavigationBar: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.3,
-        child: CupertinoTabBar(
-          currentIndex: _selectedPage,
-          height: 56,
-          iconSize: 25,
-          activeColor: Theme.of(context).colorScheme.primary,
-          inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant,
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-              width: .5,
-            ),
-          ),
-          onTap: (index) => setState(() => _selectedPage = index),
-          items: const [
-            BottomNavigationBarItem(
-              icon: Icon(
-                CupertinoIcons.circle_grid_3x3_fill,
-                key: ValueKey('keypad-tab'),
+        child: ListenableBuilder(
+          listenable: ConnectScope.storeOf(context),
+          builder: (context, _) {
+            final store = ConnectScope.storeOf(context);
+            final missed = _selectedPage == _recents ? 0 : store.unseenMissed;
+            final colors = Theme.of(context).colorScheme;
+            return CupertinoTabBar(
+              currentIndex: _selectedPage,
+              height: 56,
+              iconSize: 25,
+              activeColor: colors.primary,
+              inactiveColor: colors.onSurfaceVariant,
+              backgroundColor: colors.surface,
+              border: Border(
+                top: BorderSide(color: colors.outlineVariant, width: .5),
               ),
-              label: 'Keypad',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(CupertinoIcons.house_fill, key: ValueKey('home-tab')),
-              label: 'Home',
-            ),
-          ],
+              onTap: _select,
+              items: [
+                const BottomNavigationBarItem(
+                  icon: Icon(
+                    CupertinoIcons.circle_grid_3x3_fill,
+                    key: ValueKey('keypad-tab'),
+                  ),
+                  label: 'Keypad',
+                ),
+                BottomNavigationBarItem(
+                  icon: Badge(
+                    isLabelVisible: missed > 0,
+                    label: Text(missed > 99 ? '99+' : '$missed'),
+                    child: Icon(
+                      CupertinoIcons.clock_fill,
+                      key: const ValueKey('recents-tab'),
+                      semanticLabel: missed > 0 ? '$missed missed' : null,
+                    ),
+                  ),
+                  label: 'Recents',
+                ),
+                const BottomNavigationBarItem(
+                  icon: Icon(
+                    CupertinoIcons.person_2_fill,
+                    key: ValueKey('contacts-tab'),
+                  ),
+                  label: 'Contacts',
+                ),
+                const BottomNavigationBarItem(
+                  icon: Icon(
+                    CupertinoIcons.house_fill,
+                    key: ValueKey('home-tab'),
+                  ),
+                  label: 'Home',
+                ),
+              ],
+            );
+          },
         ),
       ),
     ),

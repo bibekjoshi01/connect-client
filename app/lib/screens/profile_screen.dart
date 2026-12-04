@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../app/connect_scope.dart';
 import '../ui/components.dart';
 import '../models/app_preferences.dart';
 import 'settings_pages.dart';
@@ -117,6 +118,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       'Notifications & sounds' => const Color(0xFFFF453A),
       'Privacy & device' => const Color(0xFF34A565),
       'My CIDN' => const Color(0xFF00A1A8),
+      'Calling' => const Color(0xFF34C759),
       _ => const Color(0xFF007AFF),
     };
     return ListTile(
@@ -229,6 +231,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
               () => _chooseAppearance(context),
               subtitle: _appearance,
               key: const ValueKey('appearance'),
+            ),
+            const Divider(indent: 58, height: .5),
+            ListenableBuilder(
+              listenable: ConnectScope.storeOf(context),
+              builder: (context, _) => _row(
+                CupertinoIcons.phone,
+                'Calling',
+                () => _open(const CallingScreen()),
+                subtitle: ConnectScope.storeOf(context).demoMode
+                    ? 'Demo calls'
+                    : 'Off',
+                key: const ValueKey('calling-settings'),
+              ),
             ),
             const Divider(indent: 58, height: .5),
             _row(

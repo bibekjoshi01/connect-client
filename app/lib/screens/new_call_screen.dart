@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 
 import '../ui/app_theme.dart';
 import '../auth/auth_models.dart';
+import '../app/connect_scope.dart';
 import 'call_preview_screen.dart';
+import 'contact_form_screen.dart';
 
 class NewCallScreen extends StatefulWidget {
   const NewCallScreen({super.key, this.embedded = false});
@@ -67,10 +69,8 @@ class _NewCallScreenState extends State<NewCallScreen> {
       setState(() => _error = 'Enter a 10-digit CIDN.');
       return;
     }
-    final close = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => CallPreviewScreen(callId: _callId)),
-    );
-    if (mounted && close == true) {
+    final close = await placeCall(context, _callId);
+    if (mounted && close) {
       if (widget.embedded) {
         _clear();
       } else {
@@ -133,6 +133,13 @@ class _NewCallScreenState extends State<NewCallScreen> {
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
+                      ),
+                      _DialedContact(
+                        callId: _callId,
+                        onUse: (cidn) => setState(() {
+                          _callId = cidn;
+                          _error = null;
+                        }),
                       ),
                       if (_error != null)
                         Padding(
@@ -277,6 +284,56 @@ class _DialKey extends StatelessWidget {
                 ),
         ),
       ),
+    );
+  }
+}
+
+/// Names the contact a dialed CIDN belongs to, suggests one for a partial
+/// CIDN, or offers to save an unknown complete one.
+class _DialedContact extends StatelessWidget {
+  const _DialedContact({required this.callId, required this.onUse});
+  final String callId;
+  final ValueChanged<String> onUse;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ConnectScope.storeOf(context);
+    final colors = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final exact = store.contactFor(callId);
+        final suggestion = exact ?? store.suggestionFor(callId);
+        final Widget child;
+        if (suggestion != null) {
+          child = TextButton(
+            key: const ValueKey('dial-suggestion'),
+            onPressed: exact == null ? () => onUse(suggestion.cidn) : null,
+            style: TextButton.styleFrom(
+              disabledForegroundColor: colors.onSurface,
+            ),
+            child: Text(
+              exact == null
+                  ? '${suggestion.name} · ${suggestion.cidn}'
+                  : suggestion.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          );
+        } else if (cidnError(callId) == null) {
+          child = TextButton(
+            key: const ValueKey('add-dialed-contact'),
+            onPressed: () => openContactForm(context, initialCidn: callId),
+            child: const Text('Add to contacts'),
+          );
+        } else {
+          child = const SizedBox.shrink();
+        }
+        return ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Center(child: child),
+        );
+      },
     );
   }
 }

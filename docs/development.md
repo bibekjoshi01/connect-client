@@ -4,8 +4,13 @@
 
 `app/lib/auth` owns the v1 HTTP client, session controller, typed account responses
 and secure-storage adapter. `app/lib/app` owns navigation and lifecycle polling;
-`screens` holds account forms, dialer/call previews and settings; `models` holds
-local preference state; `ui` contains shared widgets. `native/` is an independent C++20
+`screens` holds account forms, the tabs, contact pages, the call screen and settings;
+`models` holds local preference state, CIDN helpers, the call log, `ConnectStore`
+(in-memory contacts and history) and `CallSession` with its `CallDriver` interface;
+`ui` contains shared widgets. `ConnectScope` hands the store and session to screens.
+`CallDriver` is the calling integration seam: `DemoCallDriver` simulates calls and
+`OfflineCallDriver` ends every call as not connected; a real signalling/media driver
+can implement the same interface without changing the screens. `native/` is an independent C++20
 build/linkage foundation, with no media or Flutter bridge yet.
 
 Account signup, CIDN/password login, profile fetch/rename, logout, recovery,
@@ -25,13 +30,22 @@ mutation retries exist. Late profile results cannot overwrite a newer auth mutat
 A failed secure-storage write keeps the current session and signup codes in memory
 and warns that login will be needed after restart; there is no plaintext fallback.
 
-Signed-in navigation has Keypad and Home bottom tabs plus a settings button. Keypad
-is the initial tab and retains its input across tab changes. Home displays the real
-account username and CIDN. Favorites, recents, contacts, contact editing and blocking
-are not part of the app. Dialer input,
-call controls and notification/sound preferences are local preview state and reset
-on restart/logout. CIDNs throughout the UI are ten-digit strings.
-No calls, sounds, microphone access or notifications are implemented. Native code
+Signed-in navigation has Keypad, Recents, Contacts and Home bottom tabs plus a
+settings button. Keypad is the initial tab and retains its input across tab changes;
+it suggests saved contacts and offers to save an unknown CIDN. Home displays the real
+account username and CIDN, a QR code link and favorite contacts. Recents groups calls
+by day with a missed filter, swipe-to-delete with undo and clear. Contacts supports
+search, add/rename, favorite, block (hides their calls locally) and delete. A green
+bar returns to a call that continues behind other screens; incoming demo calls open
+the call screen from anywhere.
+
+Settings → Calling toggles demo calls, simulates an incoming call and resets demo
+data. In demo mode calls ring and connect on timers and the call screen menu can act
+out busy, no answer, reconnecting, poor connection or the other side hanging up.
+Sample contacts use fictional CIDNs. Contacts, history, dialer input, call controls
+and notification/sound preferences are local state and reset on restart/logout.
+CIDNs throughout the UI are ten-digit strings.
+No real calls, sounds, microphone access or notifications are implemented. Native code
 must remain independent of account storage. Retain the bundled Inter font license.
 
 ## Server contract and configuration

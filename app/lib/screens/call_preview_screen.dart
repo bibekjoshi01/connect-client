@@ -1,63 +1,125 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../app/connect_scope.dart';
+import '../models/call_drivers.dart';
+import '../models/call_log.dart';
+import '../models/call_session.dart';
 import '../ui/app_theme.dart';
+import '../ui/components.dart';
 
-enum PreviewCallState {
-  outgoing,
-  incoming,
-  active,
-  reconnecting,
-  ended,
-  failed,
-  busy,
+/// Starts a call to [cidn] and shows it. Resolves to true when the person
+/// closes the screen, so the keypad can clear its input.
+Future<bool> placeCall(BuildContext context, String cidn) {
+  final session = ConnectScope.sessionOf(context);
+  if (session.inCall) {
+    showFeedback(context, 'You’re already in a call.');
+  } else {
+    if (session.phase == CallPhase.ended) session.reset();
+    session.start(cidn);
+  }
+  return openCallScreen(context);
 }
 
+Route<bool>? _callRoute;
+
+/// Shows the call screen unless it is already open.
+Future<bool> openCallScreen(BuildContext context) async {
+  if (_callRoute?.isActive ?? false) return false;
+  final route = MaterialPageRoute<bool>(
+    builder: (_) => const CallPreviewScreen(),
+  );
+  _callRoute = route;
+  return await Navigator.of(context).push(route) ?? false;
+}
+
+String callStatus(CallSession session) => switch (session.phase) {
+  CallPhase.idle => '',
+  CallPhase.dialing => 'Calling…',
+  CallPhase.ringing => 'Ringing…',
+  CallPhase.incoming => 'Incoming voice call',
+  CallPhase.connecting => 'Connecting…',
+  CallPhase.active => formatCallTimer(session.elapsed),
+  CallPhase.onHold => 'On hold',
+  CallPhase.reconnecting => 'Reconnecting…',
+  CallPhase.ended => switch (session.endReason) {
+    CallEndReason.declined => 'Call declined',
+    CallEndReason.busy => 'Line busy',
+    CallEndReason.noAnswer => 'No answer',
+    CallEndReason.unreachable || CallEndReason.failed => 'Couldn’t connect',
+    CallEndReason.notConnected => 'Not connected to Connect',
+    _ => 'Call ended',
+  },
+};
+
+/// The demo situations that make sense at each stage of a call.
+Map<DemoScenario, String> _scenariosFor(CallPhase phase) => switch (phase) {
+  CallPhase.dialing || CallPhase.ringing => {
+    DemoScenario.busy: 'Line busy',
+    DemoScenario.noAnswer: 'No answer',
+  },
+  CallPhase.active || CallPhase.reconnecting => {
+    DemoScenario.reconnecting: 'Reconnecting',
+    DemoScenario.poorConnection: 'Poor connection',
+    DemoScenario.remoteHangUp: 'Other side hangs up',
+  },
+  _ => const {},
+};
+
+/// The full-screen call, driven by the app's [CallSession]. In demo mode the
+/// call is simulated; no call is placed and no audio is used.
 class CallPreviewScreen extends StatefulWidget {
-  const CallPreviewScreen({
-    super.key,
-    required this.callId,
-    this.name,
-    this.initialState = PreviewCallState.outgoing,
-  });
-  final String callId;
-  final String? name;
-  final PreviewCallState initialState;
+  const CallPreviewScreen({super.key});
   @override
   State<CallPreviewScreen> createState() => _CallPreviewScreenState();
 }
 
 class _CallPreviewScreenState extends State<CallPreviewScreen> {
-  bool _muted = false;
-  bool _speaker = false;
-  late PreviewCallState _state = widget.initialState;
-  void _scenario(PreviewCallState state) => setState(() {
-    _state = state;
-    _muted = false;
-    _speaker = false;
-  });
-  @override
-  Widget build(BuildContext context) => Theme(
-    data: AppTheme.dark(),
-    child: Builder(builder: _buildCall),
-  );
+  Timer? _ticker;
 
-  Widget _buildCall(BuildContext context) {
-    final incoming = _state == PreviewCallState.incoming;
-    final done = [
-      PreviewCallState.ended,
-      PreviewCallState.failed,
-      PreviewCallState.busy,
-    ].contains(_state);
-    final status = switch (_state) {
-      PreviewCallState.outgoing => 'Calling…',
-      PreviewCallState.incoming => 'Incoming voice call',
-      PreviewCallState.active => '00:24 · Sample duration',
-      PreviewCallState.reconnecting => 'Reconnecting…',
-      PreviewCallState.ended => 'Call ended',
-      PreviewCallState.failed => 'Couldn’t connect',
-      PreviewCallState.busy => 'Line busy',
-    };
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final phase = ConnectScope.sessionOf(context).phase;
+      if (phase == CallPhase.active) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ConnectScope.sessionOf(context);
+    return Theme(
+      data: AppTheme.dark(),
+      child: ListenableBuilder(
+        listenable: session,
+        builder: (context, _) => _buildCall(context, session),
+      ),
+    );
+  }
+
+  Widget _buildCall(BuildContext context, CallSession session) {
+    final store = ConnectScope.storeOf(context);
+    final cidn = session.peerCidn ?? '';
+    final name = store.contactFor(cidn)?.name;
+    final phase = session.phase;
+    final incoming = phase == CallPhase.incoming;
+    final done = phase == CallPhase.ended || phase == CallPhase.idle;
+    final failed = done && session.endReason == CallEndReason.failed;
+    final driver = session.driver;
+    final demo = driver is DemoCallDriver;
+    final speaker = session.audioRoute == AudioRoute.speaker;
+    final poor = !done && session.quality == CallQuality.poor;
+    final scenarios = demo ? _scenariosFor(phase) : const {};
     return Scaffold(
       backgroundColor: const Color(0xFF22384B),
       appBar: AppBar(
@@ -66,25 +128,22 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
         iconTheme: const IconThemeData(color: Colors.white70),
         actionsIconTheme: const IconThemeData(color: Colors.white70),
         title: Text(
-          'Call preview',
+          demo ? 'Demo call' : 'Call preview',
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: Colors.white70),
         ),
         actions: [
-          PopupMenuButton<PreviewCallState>(
-            tooltip: 'Preview call states',
-            icon: const Icon(CupertinoIcons.ellipsis, size: 25),
-            onSelected: _scenario,
-            itemBuilder: (_) => [
-              for (final state in PreviewCallState.values)
-                PopupMenuItem(
-                  value: state,
-                  child: Text(
-                    state.name[0].toUpperCase() + state.name.substring(1),
-                  ),
-                ),
-            ],
-          ),
+          if (demo && scenarios.isNotEmpty)
+            PopupMenuButton<DemoScenario>(
+              key: const ValueKey('demo-scenarios'),
+              tooltip: 'Simulate',
+              icon: const Icon(CupertinoIcons.ellipsis, size: 25),
+              onSelected: driver.simulate,
+              itemBuilder: (_) => [
+                for (final entry in scenarios.entries)
+                  PopupMenuItem(value: entry.key, child: Text(entry.value)),
+              ],
+            ),
         ],
       ),
       body: DecoratedBox(
@@ -117,10 +176,10 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                           radius: 38,
                           backgroundColor: Colors.white.withValues(alpha: .12),
                           foregroundColor: Colors.white,
-                          child: widget.name == null
+                          child: name == null
                               ? const Icon(CupertinoIcons.person_fill, size: 34)
                               : Text(
-                                  widget.name!.characters.first.toUpperCase(),
+                                  name.characters.first.toUpperCase(),
                                   textScaler: TextScaler.noScaling,
                                   style: const TextStyle(
                                     fontSize: 30,
@@ -130,7 +189,7 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                         ),
                         const SizedBox(height: 20),
                         Text(
-                          widget.name ?? 'New conversation',
+                          name ?? 'New conversation',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.headlineLarge
                               ?.copyWith(
@@ -139,22 +198,35 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                               ),
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          status,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(
-                                color: _state == PreviewCallState.failed
-                                    ? const Color(0xFFFF8A80)
-                                    : Colors.white70,
-                              ),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            callStatus(session),
+                            key: const ValueKey('call-status'),
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodyLarge
+                                ?.copyWith(
+                                  color: failed
+                                      ? const Color(0xFFFF8A80)
+                                      : Colors.white70,
+                                ),
+                          ),
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          widget.name == null ? widget.callId : 'Connect Audio',
+                          poor
+                              ? 'Poor connection'
+                              : name == null
+                              ? cidn
+                              : 'Connect Audio · $cidn',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: Colors.white54, height: 1.6),
+                              ?.copyWith(
+                                color: poor
+                                    ? const Color(0xFFFFD60A)
+                                    : Colors.white54,
+                                height: 1.6,
+                              ),
                         ),
                         const SizedBox(height: 28),
                       ],
@@ -170,22 +242,25 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                             children: [
                               _CallAction(
                                 controlKey: const ValueKey('mute-control'),
-                                selected: _muted,
-                                icon: _muted
+                                selected: session.muted,
+                                icon: session.muted
                                     ? CupertinoIcons.mic_slash_fill
                                     : CupertinoIcons.mic_fill,
-                                label: _muted ? 'Unmute' : 'Mute',
-                                onTap: () => setState(() => _muted = !_muted),
+                                label: session.muted ? 'Unmute' : 'Mute',
+                                onTap: session.toggleMute,
                               ),
                               _CallAction(
                                 controlKey: const ValueKey('speaker-control'),
-                                selected: _speaker,
-                                icon: _speaker
+                                selected: speaker,
+                                icon: speaker
                                     ? CupertinoIcons.speaker_2_fill
                                     : CupertinoIcons.speaker_1_fill,
                                 label: 'Speaker',
-                                onTap: () =>
-                                    setState(() => _speaker = !_speaker),
+                                onTap: () => session.setAudioRoute(
+                                  speaker
+                                      ? AudioRoute.earpiece
+                                      : AudioRoute.speaker,
+                                ),
                               ),
                             ],
                           ),
@@ -193,30 +268,30 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 280),
                             child: Text(
-                              _state == PreviewCallState.failed
-                                  ? 'The other person could not be reached. Try again when you’re ready.'
-                                  : _state == PreviewCallState.busy
-                                  ? 'They’re in another conversation. Try again later.'
-                                  : 'Thanks for trying the call preview.',
+                              _endMessage(session.endReason),
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: Colors.white70),
                             ),
                           ),
                           const SizedBox(height: 24),
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppTheme.callColor,
-                              foregroundColor: Colors.white,
+                          if (cidn.isNotEmpty)
+                            FilledButton.icon(
+                              key: const ValueKey('call-again'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppTheme.callColor,
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: () {
+                                session.reset();
+                                session.start(cidn);
+                              },
+                              icon: const Icon(
+                                CupertinoIcons.arrow_clockwise,
+                                size: 20,
+                              ),
+                              label: const Text('Call again'),
                             ),
-                            onPressed: () =>
-                                _scenario(PreviewCallState.outgoing),
-                            icon: const Icon(
-                              CupertinoIcons.arrow_clockwise,
-                              size: 20,
-                            ),
-                            label: const Text('Try preview again'),
-                          ),
                         ],
                         const SizedBox(height: 28),
                       ],
@@ -235,7 +310,7 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                                 icon: CupertinoIcons.phone_down_fill,
                                 label: incoming ? 'Decline' : 'End',
                                 color: const Color(0xFFFF453A),
-                                onTap: () => _scenario(PreviewCallState.ended),
+                                onTap: session.end,
                               ),
                               if (incoming)
                                 _CallAction(
@@ -243,8 +318,7 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                                   icon: CupertinoIcons.phone_fill,
                                   label: 'Accept',
                                   color: AppTheme.callColor,
-                                  onTap: () =>
-                                      _scenario(PreviewCallState.active),
+                                  onTap: session.accept,
                                 ),
                             ],
                           ),
@@ -255,7 +329,7 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                             foregroundColor: Colors.white70,
                           ),
                           onPressed: () => Navigator.pop(context, true),
-                          child: const Text('Back to keypad'),
+                          child: Text(done ? 'Close' : 'Hide call'),
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -265,7 +339,9 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Design preview only. No call is placed and no audio is used.',
+                          demo
+                              ? 'Demo call. No call is placed and no audio is used.'
+                              : 'Design preview only. No call is placed and no audio is used.',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(fontSize: 12, color: Colors.white54),
@@ -282,6 +358,16 @@ class _CallPreviewScreenState extends State<CallPreviewScreen> {
     );
   }
 }
+
+String _endMessage(CallEndReason? reason) => switch (reason) {
+  CallEndReason.busy => 'They’re in another conversation. Try again later.',
+  CallEndReason.noAnswer => 'They didn’t answer. Try again later.',
+  CallEndReason.notConnected => 'Calling isn’t connected yet. Turn on demo calls in Settings to try the call screen.',
+  CallEndReason.failed || CallEndReason.unreachable =>
+    'The other person could not be reached. Try again when you’re ready.',
+  CallEndReason.declined => 'The call was declined.',
+  _ => 'Thanks for trying the call preview.',
+};
 
 class _CallAction extends StatelessWidget {
   const _CallAction({
@@ -325,4 +411,90 @@ class _CallAction extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// A thin green bar, like the system call indicator, shown while a call
+/// continues behind other screens.
+class OngoingCallBanner extends StatefulWidget {
+  const OngoingCallBanner({super.key});
+  @override
+  State<OngoingCallBanner> createState() => _OngoingCallBannerState();
+}
+
+class _OngoingCallBannerState extends State<OngoingCallBanner> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (ConnectScope.sessionOf(context).phase == CallPhase.active) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ConnectScope.sessionOf(context);
+    final store = ConnectScope.storeOf(context);
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        if (!session.inCall) return const SizedBox.shrink();
+        final cidn = session.peerCidn ?? '';
+        final name = store.contactFor(cidn)?.name ?? cidn;
+        // Capped like the tab bar so the one-line bar fits at large text.
+        return MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.3,
+          child: Material(
+            color: AppTheme.callColor,
+            child: InkWell(
+              key: const ValueKey('ongoing-call'),
+              onTap: () => openCallScreen(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 9,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      CupertinoIcons.phone_fill,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '$name · ${callStatus(session)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      'Return',
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
