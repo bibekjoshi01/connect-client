@@ -202,7 +202,7 @@ activation. Wake locks are bounded; proximity screen-off applies only to earpiec
 calls. Native packets require acknowledged delivery, so a stalled Dart isolate
 cannot keep capture running indefinitely.
 
-Firebase Messaging 26.0.1 delivers data-only high-priority hints with a 30-second
+Firebase Messaging 26.0.2 delivers data-only high-priority hints with a 30-second
 expiry. `IncomingPushService` only presents a notification; no incoming push boots
 capture or trusts an answer. A notification action needs its private per-call
 native nonce and a matching live authenticated snapshot. A revoked/replaced session

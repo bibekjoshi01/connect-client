@@ -35,7 +35,7 @@ class VoiceAudioHost(
     }
 
     fun interrupt(id: String) {
-        if (session?.id == id) stopCurrent("interrupted")
+        if (session?.id == id || startingId == id) stopCurrent("interrupted")
     }
 
     fun systemMute(id: String, value: Boolean) {
@@ -201,11 +201,7 @@ class VoiceAudioHost(
                                     },
                                 )
                             synchronized(stateLock) {
-                                if (
-                                    closed ||
-                                        (!foreground && !system.hasCall(id)) ||
-                                        epoch.get() != generation
-                                )
+                                if (closed || !system.hasCall(id) || epoch.get() != generation)
                                     throw IllegalStateException()
                                 session = created
                                 created.systemMute(system.isMuted(id))

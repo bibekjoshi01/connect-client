@@ -65,7 +65,6 @@ class CallSystem(private val app: ConnectApplication) {
     private var wake: PowerManager.WakeLock? = null
     private var pendingAction: Map<String, String>? = null
     private var ringingHint: SystemCall? = null
-    private var callsManager: CallsManager? = null
     private var telecomActive = false
     private var ringback: ToneGenerator? = null
     private var proximity: PowerManager.WakeLock? = null
@@ -154,6 +153,12 @@ class CallSystem(private val app: ConnectApplication) {
                             )
                         result.success(null)
                     }
+                }
+                "initialize" -> {
+                    // A new Dart isolate has no retained consent. A hot restart
+                    // must release the previous isolate's native call resources.
+                    current?.let { end(it.id) }
+                    result.success(activity != null)
                 }
                 "isForeground" -> result.success(activity != null)
                 "action" -> {
@@ -289,7 +294,6 @@ class CallSystem(private val app: ConnectApplication) {
                 )
             else service.startForeground(ONGOING_ID, n)
             val manager = CallsManager(service)
-            callsManager = manager
             manager.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
             if (registration != null) return
             registration =
@@ -340,8 +344,15 @@ class CallSystem(private val app: ConnectApplication) {
                                 }
                             }
                         }
+                        if (current?.id == call.id) {
+                            action(call.id, "platform_error")
+                            end(call.id)
+                        }
                     } catch (_: Exception) {
-                        if (current?.id == call.id) action(call.id, "platform_error")
+                        if (current?.id == call.id) {
+                            action(call.id, "platform_error")
+                            end(call.id)
+                        }
                     }
                 }
         } catch (_: Exception) {

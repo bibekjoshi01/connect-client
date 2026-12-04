@@ -169,7 +169,7 @@ class CallPlatform {
   Future<bool> isForeground() async {
     if (!enabled) return true;
     try {
-      return await _channel.invokeMethod<bool>('isForeground') == true;
+      return await _channel.invokeMethod<bool>('initialize') == true;
     } catch (_) {
       return true;
     }
