@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 
-import '../models/app_preferences.dart';
 import '../calling/call_controller.dart';
+import '../calling/call_platform.dart';
 import '../calling/audio_device.dart';
 import '../calling/media_transport.dart';
 import '../calling/voice_controller.dart';
@@ -39,6 +39,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   late final AuthController _auth;
   late final CallController _calls;
   late final VoiceController _voice;
+  late final CallPlatform _platform;
   bool _callRouteVisible = false;
   final _navigator = GlobalKey<NavigatorState>();
   ThemeMode _themeMode = ThemeMode.light;
@@ -67,11 +68,18 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
           connect: MediaTransport(_auth.api.baseUrl).connect,
           session: () => _auth.session,
         );
+    _platform = CallPlatform()..bind(_calls, _voice);
     _voice.addListener(_voiceChanged);
     _calls.addListener(_callsChanged);
     _auth.addListener(_changed);
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_auth.initialize());
+    _platform.onForeground = _hostForeground;
+    unawaited(() async {
+      final foreground = await _platform.isForeground();
+      if (!mounted) return;
+      _hostForeground(foreground);
+      await _auth.initialize();
+    }());
     _validation = Timer.periodic(const Duration(seconds: 30), (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         unawaited(_auth.validateSession());
@@ -80,11 +88,15 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   }
 
   void _voiceChanged() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      _platform.update();
+      setState(() {});
+    }
   }
 
   void _callsChanged() {
     if (!mounted) return;
+    _platform.update();
     if (_calls.call != null && !_callRouteVisible) {
       _callRouteVisible = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -116,6 +128,12 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     final token = _auth.session?.token;
     final codes = _auth.pendingCodes != null;
     _calls.setSession(_auth.initializing || codes ? null : _auth.session);
+    unawaited(
+      _platform.session(
+        _auth.initializing || codes ? null : _auth.session,
+        _auth.api,
+      ),
+    );
     final closeRoutes =
         (_lastToken != null && token != _lastToken) || (codes && !_hadCodes);
     _lastToken = token;
@@ -130,15 +148,25 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     setState(() {});
   }
 
+  void _hostForeground(bool value) {
+    _platform.setForeground(value);
+    final call = _calls.call;
+    if (value || call == null || call.ended) _calls.setForeground(value);
+    if (value) {
+      unawaited(_auth.validateSession());
+      unawaited(_platform.session(_auth.session, _auth.api));
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_auth.validateSession());
-      _calls.setForeground(true);
+      _hostForeground(true);
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      _calls.setForeground(false);
+      _hostForeground(false);
     }
   }
 
@@ -146,6 +174,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   void dispose() {
     _validation?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _platform.dispose();
     _voice.removeListener(_voiceChanged);
     _voice.dispose();
     _calls.removeListener(_callsChanged);
@@ -187,6 +216,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       auth: _auth,
       calls: _calls,
       voice: _voice,
+      platform: _platform,
       username: session.profile.username,
       cidn: session.profile.cidn,
       themeMode: _themeMode,
@@ -230,6 +260,7 @@ class _AppHome extends StatefulWidget {
     required this.auth,
     required this.calls,
     required this.voice,
+    required this.platform,
     required this.themeMode,
     required this.onEditProfile,
     required this.onThemeChanged,
@@ -240,6 +271,7 @@ class _AppHome extends StatefulWidget {
   final AuthController auth;
   final CallController calls;
   final VoiceController voice;
+  final CallPlatform platform;
   final ThemeMode themeMode;
   final Future<String?> Function() onEditProfile;
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -249,7 +281,31 @@ class _AppHome extends StatefulWidget {
 }
 
 class _AppHomeState extends State<_AppHome> {
-  final _preferences = AppPreferences();
+  bool _needsNotifications = false;
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshNotifications());
+  }
+
+  Future<void> _refreshNotifications() async {
+    final flags = await widget.platform.capabilities();
+    if (mounted) {
+      setState(() => _needsNotifications = flags['notifications'] == false);
+    }
+  }
+
+  Future<void> _enableCalls() async {
+    await widget.platform.enableNotifications();
+    await _refreshNotifications();
+    if (_needsNotifications && mounted) {
+      showFeedback(
+        context,
+        'Allow call notifications in Android settings to receive incoming calls.',
+      );
+    }
+  }
+
   int _selectedPage = 0;
 
   void _settings() => Navigator.of(context).push<void>(
@@ -259,7 +315,7 @@ class _AppHomeState extends State<_AppHome> {
         cidn: widget.cidn,
         auth: widget.auth,
         themeMode: widget.themeMode,
-        preferences: _preferences,
+        platform: widget.platform,
         onEditProfile: widget.onEditProfile,
         onThemeChanged: widget.onThemeChanged,
         onLogout: widget.onLogout,
@@ -288,6 +344,16 @@ class _AppHomeState extends State<_AppHome> {
       body: SafeArea(
         child: Column(
           children: [
+            if (_needsNotifications)
+              MaterialBanner(
+                content: const Text('Enable notifications for incoming calls.'),
+                actions: [
+                  TextButton(
+                    onPressed: _enableCalls,
+                    child: const Text('Enable'),
+                  ),
+                ],
+              ),
             if (widget.auth.warning != null)
               MaterialBanner(
                 content: Text(widget.auth.warning!),
@@ -381,7 +447,7 @@ class _SettingsRoute extends StatefulWidget {
     required this.cidn,
     required this.auth,
     required this.themeMode,
-    required this.preferences,
+    required this.platform,
     required this.onEditProfile,
     required this.onThemeChanged,
     required this.onLogout,
@@ -390,7 +456,7 @@ class _SettingsRoute extends StatefulWidget {
   final String cidn;
   final AuthController auth;
   final ThemeMode themeMode;
-  final AppPreferences preferences;
+  final CallPlatform platform;
   final Future<String?> Function() onEditProfile;
   final ValueChanged<ThemeMode> onThemeChanged;
   final VoidCallback onLogout;
@@ -414,7 +480,7 @@ class _SettingsRouteState extends State<_SettingsRoute> {
         cidn: widget.cidn,
         auth: widget.auth,
         themeMode: _mode,
-        preferences: widget.preferences,
+        platform: widget.platform,
         onEditProfile: () async {
           final name = await widget.onEditProfile();
           if (name != null && mounted) setState(() => _name = name);

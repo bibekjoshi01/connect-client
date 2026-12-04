@@ -10,11 +10,12 @@ device revokes the previous session.
 
 After login, the app opens to Keypad, with Home and Keypad bottom tabs. Home shows
 your username and CIDN; account settings are available from the top-right button.
-Foreground call signaling supports inviting, accepting/rejecting, cancelling and
-ending calls when the updated backend is deployed. Both apps must be open.
-Foreground voice uses native microphone/playback and our C++ G.711/RTP pipeline
-through a trusted TLS relay. Grant microphone permission when calling/accepting.
-Background incoming calls and ringtone/notification preferences remain unimplemented.
+Call signaling supports inviting, accepting/rejecting, cancelling and ending calls.
+Voice uses native Android I/O and our C++ G.711/RTP/jitter/PLC pipeline through a
+trusted TLS relay. Android Telecom and a foreground call service keep an accepted
+call running with the screen locked. Incoming calls use Android call notifications
+and optional Firebase push; notification permission and deployment configuration
+are required. Grant microphone permission when calling/accepting.
 TLS protects each leg; this is not end-to-end encryption. No PostgreSQL,
 backend credentials or `.env` belongs in this app.
 
@@ -48,7 +49,8 @@ make run API_BASE_URL=https://your-server.example
 ```
 
 The debug APK is `app/build/app/outputs/flutter-apk/app-debug.apk`.
-Release signing and publishing are not configured.
+For incoming push, follow the release configuration below. Debug builds without
+Firebase still support calls while the receiving app is open.
 
 ## Commands
 
@@ -75,7 +77,7 @@ make native-check CLANG_FORMAT="$PWD/.tools/format/bin/clang-format"
 
 ```text
 app/                 Flutter project, assets, Android host and widget tests
-  lib/               Auth API/session state, screens, local preferences and shared UI
+  lib/               Auth API/session state, screens and shared UI
   android/           Kotlin host and Android build configuration
   test/              Flutter widget tests
 native/              Portable C++ library, CMake and host tests
@@ -110,10 +112,52 @@ ignored `.build/qa/`. With multiple devices, use `make device-qa DEVICE=DEVICE_I
 Read [development notes](docs/development.md) before adding integration or changing
 build configuration. [AGENTS.md](AGENTS.md) contains concise coding-agent guidance.
 
-For foreground call-control testing, first deploy the signaling backend and the
-WebSocket Nginx location in the server deployment notes. Open the app on two
-phones with different accounts, dial the other CIDN and test accept/reject, cancel
-and end. After both audio paths attach and receive packets, the screen shows Connected.
-Test speaking both ways, mute, speaker and hang-up. Native acoustic quality and
-physical two-phone acceptance must be checked on devices. Leaving
-the app ends signaling; a disconnected call is not automatically retried.
+For calling tests, deploy the updated backend and the WebSocket Nginx location.
+Use two accounts on two Android phones. Test ring, answer/reject, cancel, hang-up,
+mute/speaker, background and locked-screen audio. Then background/swipe away the
+receiving app and test notification Answer/Reject. See the acceptance notes in
+[development](docs/development.md). Hardware delivery and acoustic quality require
+physical testing; host tests cannot establish them.
+
+## Android release configuration
+
+Minimum Android version is **8.0 / API 26**. Register package
+`dev.connect.connect_mobile` in the same Firebase project as the backend.
+Download the Android `google-services.json` to
+`app/android/app/google-services.json`. The build generates Firebase resources from
+that file; no server service-account key belongs in the app. Configure the server's
+FCM credentials using its deployment guide, then open Settings → Notifications &
+sounds on each phone and allow notifications/full-screen alerts as appropriate.
+
+Create a signing key once; keep it and its passwords in your private backup:
+
+```bash
+mkdir -p "$HOME/.connect-signing"
+keytool -genkeypair -v -keystore "$HOME/.connect-signing/connect-upload.jks" \
+  -alias connect -keyalg RSA -keysize 3072 -validity 10000
+```
+
+Create the ignored file `app/android/key.properties` with your real absolute path
+and passwords (Java properties syntax; escape backslashes if present):
+
+```properties
+storeFile=/absolute/private/path/connect-upload.jks
+storePassword=YOUR_PRIVATE_STORE_PASSWORD
+keyAlias=connect
+keyPassword=YOUR_PRIVATE_KEY_PASSWORD
+```
+
+```bash
+make release
+```
+
+Output: `app/build/app/outputs/flutter-apk/app-release.apk`. Release builds refuse
+to proceed without signing and Firebase files. Install the same signed build on
+both phones; keep the signing key for all later updates. A debug install uses a
+different signature, so uninstalling it loses its saved device session and requires
+login again. Release APKs contain the public API origin and Firebase Android app
+configuration; never backend `.env`, service-account JSON, TLS keys or database credentials.
+
+Android Force stop blocks FCM until the app is opened again. Battery restrictions,
+Do Not Disturb and notification settings can silence incoming calls. Google Play
+publishing, if chosen, also requires its own policy and signing setup.

@@ -230,7 +230,7 @@ void main() {
     );
     media.source.add(MediaEvent.packet(voicePacket(0)));
     await tester.pumpAndSettle();
-    expect(find.text('Connected'), findsOneWidget);
+    expect(find.textContaining('Connected ·'), findsOneWidget);
     await tap(tester, 'mute-control');
     expect(audio.muted, isTrue);
     expect(find.text('Unmute'), findsOneWidget);

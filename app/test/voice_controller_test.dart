@@ -85,6 +85,21 @@ class VoiceFixture {
 }
 
 void main() {
+  test('Android mute never clears the independent in-app mute', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    await f.connected();
+    await f.voice.toggleMute();
+    expect(f.voice.muted, isTrue);
+    f.audio.source.add(const AudioEvent(signalCallId, muted: true));
+    expect(f.voice.systemMuted, isTrue);
+    f.audio.source.add(const AudioEvent(signalCallId, muted: false));
+    expect(f.voice.systemMuted, isFalse);
+    expect(f.voice.muted, isTrue);
+    await f.voice.toggleMute();
+    expect(f.voice.muted, isFalse);
+  });
+
   test('microphone never starts for ringing; active needs native audio and incoming packets', () async {
     final f = VoiceFixture();
     await f.ready();

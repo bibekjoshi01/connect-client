@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 class AudioEvent {
-  const AudioEvent(this.callId, {this.packet, this.error});
+  const AudioEvent(this.callId, {this.packet, this.error, this.muted});
   final String callId;
   final Uint8List? packet;
   final String? error;
+  final bool? muted;
 }
 
 abstract interface class AudioDevice {
@@ -35,6 +36,8 @@ class NativeAudioDevice implements AudioDevice {
       if (call.method == 'packet' && args['value'] is Uint8List) {
         final packet = args['value'] as Uint8List;
         if (packet.length == 172) _events.add(AudioEvent(id, packet: packet));
+      } else if (call.method == 'mute' && args['value'] is bool) {
+        _events.add(AudioEvent(id, muted: args['value'] as bool));
       } else if (call.method == 'error') {
         _events.add(AudioEvent(id, error: 'interrupted'));
       }

@@ -30,7 +30,11 @@ class VoiceController extends ChangeNotifier {
   final Duration setupTimeout;
   VoiceStatus status = VoiceStatus.idle;
   String? message;
-  bool muted = false, speaker = false, controlsBusy = false;
+  bool _localMuted = false, systemMuted = false;
+  bool get muted => _localMuted || systemMuted;
+  bool speaker = false, controlsBusy = false;
+  final _duration = Stopwatch();
+  Duration get elapsed => _duration.elapsed;
   String? _id;
   String? _consentId, _outgoingConsent, _consentToken;
   int _epoch = 0;
@@ -151,9 +155,10 @@ class VoiceController extends ChangeNotifier {
     _stop();
     _id = call.id;
     final epoch = _epoch;
+    _duration.reset();
     status = VoiceStatus.starting;
     message = null;
-    muted = speaker = false;
+    _localMuted = systemMuted = speaker = false;
     _emit();
     _setup = Timer(setupTimeout, () {
       if (epoch == _epoch) _fail('setup');
@@ -176,6 +181,10 @@ class VoiceController extends ChangeNotifier {
           if (!_current(epoch) || event.callId != id) return;
           if (event.error != null) {
             _fail('interrupted');
+            return;
+          }
+          if (event.muted != null) {
+            systemMute(event.muted!);
             return;
           }
           final packet = event.packet;
@@ -228,6 +237,8 @@ class VoiceController extends ChangeNotifier {
                   DateTime.now().difference(_lastPacket!) >
                       const Duration(seconds: 5)) {
                 _fail('network');
+              } else if (status == VoiceStatus.active) {
+                _emit();
               }
             });
             _refresh();
@@ -299,11 +310,27 @@ class VoiceController extends ChangeNotifier {
         ? VoiceStatus.starting
         : VoiceStatus.waiting;
     if (active) {
+      if (!_duration.isRunning) _duration.start();
       _setup?.cancel();
       _setup = null;
     }
     if (status != next) {
       status = next;
+      _emit();
+    }
+  }
+
+  void systemSpeaker(bool value) {
+    if (!_disposed && speaker != value) {
+      speaker = value;
+      _emit();
+    }
+  }
+
+  void systemMute(bool value) {
+    if (!_disposed && systemMuted != value) {
+      systemMuted = value;
+      if (value) _out.clear();
       _emit();
     }
   }
@@ -317,7 +344,7 @@ class VoiceController extends ChangeNotifier {
     try {
       if (await audio.mute(id, value).timeout(const Duration(seconds: 2)) &&
           _current(epoch)) {
-        muted = value;
+        _localMuted = value;
         if (value) _out.clear();
       }
     } catch (_) {
@@ -377,6 +404,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   void _stop() {
+    _duration.stop();
     _epoch++;
     _closing = false;
     _closeWait?.cancel();
@@ -398,7 +426,7 @@ class VoiceController extends ChangeNotifier {
     _out.clear();
     _in.clear();
     _ready = _received = _sending = _playing = false;
-    muted = speaker = controlsBusy = false;
+    _localMuted = systemMuted = speaker = controlsBusy = false;
     if (status != VoiceStatus.failed) status = VoiceStatus.idle;
     _emit();
   }

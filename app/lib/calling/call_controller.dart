@@ -165,10 +165,14 @@ class CallController extends ChangeNotifier {
     final previous = _call;
     if (previous?.id == value.id) {
       if (value.version <= previous!.version) return;
+      final pendingWake =
+          previous.ended &&
+          previous.reason == "disconnected" &&
+          value.phase == CallPhase.ringing;
       if (previous.peerCidn != value.peerCidn ||
           previous.incoming != value.incoming ||
-          value.phase.index < previous.phase.index ||
-          previous.ended) {
+          (!pendingWake && value.phase.index < previous.phase.index) ||
+          (previous.ended && !pendingWake)) {
         _lost('unavailable');
         return;
       }

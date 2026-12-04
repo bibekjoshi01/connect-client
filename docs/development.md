@@ -4,8 +4,7 @@
 
 `app/lib/auth` owns the v1 HTTP client, session controller, typed account responses
 and secure-storage adapter. `app/lib/app` owns navigation and lifecycle polling;
-`screens` holds account forms, the dialer/call screen and settings; `models` holds
-local preference state; `ui` contains shared widgets. `native/` owns the independent C++20 codec, RTP packetization, jitter buffering
+`screens` holds account forms, the dialer/call screen and settings; `ui` contains shared widgets. `native/` owns the independent C++20 codec, RTP packetization, jitter buffering
 and loss concealment. Kotlin/JNI owns Android capture/playback and lifecycle.
 
 Account signup, CIDN/password login, profile fetch/rename, logout, recovery,
@@ -28,19 +27,17 @@ and warns that login will be needed after restart; there is no plaintext fallbac
 Signed-in navigation has Keypad and Home bottom tabs plus a settings button. Keypad
 is the initial tab and retains its input across tab changes. Home displays the real
 account username and CIDN. Favorites, recents, contacts, contact editing and blocking
-are not part of the app. Dialer input and notification/sound preference previews stay in memory and reset
-on restart/logout. Call controls use the signaling server. CIDNs throughout the UI are ten-digit strings.
-Foreground microphone capture/playback is implemented after call acceptance and
-permission. No audible ringtone or background notification delivery is implemented. Native code
+are not part of the app. Dialer input stays in memory and resets on restart/logout. Android owns notification settings. Call controls use the signaling server. CIDNs throughout the UI are ten-digit strings.
+Microphone capture/playback requires explicit local call acceptance and permission. Android Telecom and a foreground call service keep established calls alive while locked/backgrounded. Incoming call notifications use expiring FCM hints. Native code
 must remain independent of account storage. Retain the bundled Inter font license.
 
 ## Server contract and configuration
 
 Canonical contracts live in `connect-server`; do not duplicate a master schema.
 This integration adopts account API **v1**, document version **1.0.0**, at revision
-`3b2ea0b4c019e23ed895bffdc6762e738b0602d7`:
+`e0f8e77`:
 
-- [Accounts API](https://github.com/bibekjoshi01/connect-server/blob/3b2ea0b4c019e23ed895bffdc6762e738b0602d7/contracts/rest/accounts-v1.openapi.yaml)
+- [Accounts API](https://github.com/bibekjoshi01/connect-server/blob/e0f8e77/contracts/rest/accounts-v1.openapi.yaml)
 
 The default origin is `https://connect.bibekjoshi01.com.np`. Set a public origin
 with `make run API_BASE_URL=https://...` or `make apk API_BASE_URL=https://...`.
@@ -66,8 +63,7 @@ Authentication does not establish peer media identity; calling needs separate de
 Toolchain and commands are in the root README/Makefile. Flutter is pinned in
 `app/.flutter-version`, Dart dependencies in `app/pubspec.lock`. Android pins Gradle
 9.3.1, AGP 9.1.0 and Kotlin 2.4.0. Ignored `app/android/local.properties` contains
-machine-specific SDK paths. Never commit signing credentials. Release signing and
-publishing remain unconfigured.
+machine-specific SDK paths. Never commit signing credentials. Release signing and Firebase configuration are supplied privately as described in README. Publishing is a separate deployment choice.
 
 Run `make app-check` for Dart changes and `make apk` for Android/build changes.
 Transport tests run the actual Dart client/controller against loopback HTTP fixtures
@@ -94,7 +90,7 @@ explicit Android process stop. Offline startup uses an unreachable local test
 endpoint; expiry uses an injected future clock without changing the phone clock.
 Those checks establish client behavior, not seven days of elapsed production time.
 The auth-only device suite deliberately disables signaling and never calls
-another account. Background notification delivery and keypad tones remain unimplemented.
+another account. The auth-only QA package omits Firebase; it does not verify incoming call delivery. Keypad tones are not implemented.
 
 Android CI uses `:app:lintDebug` to validate the application. Running unqualified
 `lintDebug` also runs each third-party plugin's standalone checks. Secure storage
@@ -119,7 +115,7 @@ than custom encryption or handshakes. Signaling alone does not establish a secur
 media path. The native implementation now supplies replaceable G.711 PCMU, RTP framing, jitter
 buffering and loss concealment interfaces with independent host tests.
 
-## Foreground call control
+## Call control
 
 `app/lib/calling` owns native Dart WebSocket transport, typed snapshots and a
 session-bound controller; `CallScreen` replaces the old sample controls. This uses
@@ -132,13 +128,11 @@ shared with auth; redirects/compression are disabled. Socket messages are limite
 to 4 KiB, commands to 1 KiB, connection/ready/command waits to ten seconds each.
 Call state comes from versioned server events. Acceptance is distinct from media connectivity. Mute and speaker reflect native
 confirmation; Connected additionally requires incoming packets accepted by native
-playout. No sample duration is displayed.
+playout. Duration starts when real audio becomes active.
 No account IDs, credentials or call payloads are logged.
 
 The app connects after account initialization and recovery-code acknowledgement.
-Incoming calls appear over the current route. Hidden/paused/detached lifecycle
-states close the socket and end call UI; resume opens a fresh connection. Other
-socket failures require an explicit Connect action and trigger session validation.
+Incoming calls appear over the current route. Idle sockets close on pause, while a live call retains the cached Flutter engine under an Android foreground service. Resume verifies the session and reconnects idle signaling.
 No mutation is retried. Auth loss clears call/peer data, and late old-connection
 responses cannot restore it. Unknown invite outcomes close the socket so a call
 created before a lost acknowledgement cannot remain orphaned.
@@ -147,7 +141,7 @@ created before a lost acknowledgement cannot remain orphaned.
 and call-screen navigation/accessibility. These do not establish deployed-server
 or two-phone acceptance. Test both directions on two accounts after deployment,
 including call rejection/cancellation, busy/unavailable peers, logout, lock/sleep
-and network loss. Background receiving remains a separate milestone.
+and network loss. Push delivery requires Firebase deployment configuration and physical acceptance.
 
 From the sibling server checkout, `make signaling-interop` runs the real Go
 signaling service with two actual Dart calling clients. Synthetic sessions are
@@ -157,12 +151,11 @@ caller cancellation, unavailable peers and disconnect cleanup. Without that
 fixture, `signaling_interop_test.dart` is skipped by the ordinary Flutter suite.
 This checks protocol interoperability, not PostgreSQL auth, Nginx or acoustic phone acceptance.
 
-## Native foreground voice
+## Native voice
 
 Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/8553754/contracts/signaling/media-v1.md).
 Update the server and Nginx media WebSocket route before testing the current APK.
-It is a trusted WSS relay, not P2P or end-to-end encryption. No TURN, Redis, new
-server environment key or migration is needed. TCP can increase latency on poor
+It is a trusted WSS relay, not P2P or end-to-end encryption. TURN and Redis are not used. Incoming push adds backend migration 2 and Firebase settings; see the server deployment guide. TCP can increase latency on poor
 networks; do not describe this initial transport as loss-independent UDP media.
 
 `native/include/connect/rtc/audio.hpp` separates codec, packet format, playout
@@ -177,9 +170,7 @@ Kotlin AudioRecord/AudioTrack provides device I/O and OS voice preprocessing. Th
 native capture starts only after acceptance and microphone permission; PCM never
 crosses Flutter. RTP frames cross the platform channel into bounded media queues.
 Mute clears queued capture and encodes silence without changing the RTP clock.
-Speaker uses Android communication routing; advanced Bluetooth and background
-calling are not implemented. Native audio focus loss/background/Activity teardown
-stops capture and releases devices. Stale start/stop operations cannot own a new
+Telecom owns audio focus and communication endpoints (earpiece, speaker, wired/Bluetooth when available). An independent Android system-mute flag cannot clear the in-app mute. Focus loss that cannot be held ends the call. Call/session/service loss stops capture; Activity teardown alone does not. Stale start/stop operations cannot own a new
 call. No audio is recorded to files, logs or the database.
 
 `VoiceController` bounds setup, send/receive queues and incoming-media silence.
@@ -192,7 +183,38 @@ checks mute silence and media cleanup. This exercises actual transports with a
 synthetic audio-device adapter; it does not prove Android microphone, acoustic
 echo quality or speaker routing. `make native-check`, sanitizer tests, `make
 app-check`, `make apk` and Android app lint cover their respective boundaries.
-Physical acceptance: two updated phones, separate accounts, both apps foreground;
+Physical acceptance: two updated phones, separate accounts;
 grant mic access, speak both ways, test mute/speaker, reject/cancel/hang-up, deny
 permission, interrupt audio focus, minimize/lock, disconnect/reconnect networks and
 repeat calls. Keep initial testing in separate rooms/headphones to assess echo.
+
+## Android incoming calls and lifecycle
+
+`CallSystem` hosts AndroidX Core-Telecom 1.0.0, CallStyle notifications and route
+flows in `OngoingCallService`. The cached Flutter engine outlives the Activity only
+as process memory; no call or microphone automatically resumes after process death.
+A foreground microphone service starts only after local consent and native Telecom
+activation. Wake locks are bounded; proximity screen-off applies only to earpiece
+calls. Native packets require acknowledged delivery, so a stalled Dart isolate
+cannot keep capture running indefinitely.
+
+Firebase Messaging 26.0.1 delivers data-only high-priority hints with a 30-second
+expiry. `IncomingPushService` only presents a notification; no incoming push boots
+capture or trusts an answer. A notification action needs its private per-call
+native nonce and a matching live authenticated snapshot. A revoked/replaced session
+cannot adopt an older pending call. Token registration is idempotent, bounded,
+generation-bound and cancelled on logout/disposal. Late end hints only cancel
+unverified notifications, never a verified call. Notification nonces are not
+account credentials. OS Force stop and manufacturer battery rules remain limits.
+
+The release build reads ignored `app/android/app/google-services.json` and
+`app/android/key.properties`; it refuses missing deployment configuration. The
+server service-account key never belongs here. Debug without Firebase supports
+foreground receiving only. Notifications & sounds opens real Android controls;
+no preview notification toggles are retained.
+
+References reviewed for architecture (no upstream calling code copied):
+[Android Telecom and samples](https://developer.android.com/develop/connectivity/telecom/voip-app/telecom),
+[Baresip audio pipeline](https://github.com/baresip/baresip/blob/main/src/audio.c),
+[Linphone Android lifecycle](https://github.com/BelledonneCommunications/linphone-android),
+[FCM Android delivery](https://firebase.google.com/docs/cloud-messaging/android/receive).

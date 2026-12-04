@@ -26,7 +26,7 @@ class CallScreen extends StatelessWidget {
         CallPhase.ringing => incoming ? 'Incoming call' : 'Calling…',
         CallPhase.accepted || CallPhase.connected =>
           voice.status == VoiceStatus.active
-              ? 'Connected'
+              ? 'Connected · ${formatCallDuration(voice.elapsed)}'
               : 'Connecting audio…',
         _ => _endText(call?.reason),
       };
@@ -116,14 +116,19 @@ class CallScreen extends StatelessWidget {
                               children: [
                                 _CallButton(
                                   controlKey: const ValueKey('mute-control'),
-                                  label: voice.muted ? 'Unmute' : 'Mute',
+                                  label: voice.systemMuted
+                                      ? 'Muted by Android'
+                                      : voice.muted
+                                      ? 'Unmute'
+                                      : 'Mute',
                                   icon: voice.muted
                                       ? CupertinoIcons.mic_slash_fill
                                       : CupertinoIcons.mic_fill,
                                   color: voice.muted
                                       ? const Color(0xFF007AFF)
                                       : const Color(0xFF344454),
-                                  onPressed: voice.controlsBusy
+                                  onPressed:
+                                      voice.controlsBusy || voice.systemMuted
                                       ? null
                                       : () => unawaited(voice.toggleMute()),
                                 ),
@@ -250,4 +255,10 @@ class _CallButton extends StatelessWidget {
       Text(label, style: const TextStyle(color: Colors.white)),
     ],
   );
+}
+
+String formatCallDuration(Duration value) {
+  final seconds = value.inSeconds;
+  final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
+  return '$minutes:${(seconds % 60).toString().padLeft(2, '0')}';
 }

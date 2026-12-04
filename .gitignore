@@ -22,3 +22,6 @@ __pycache__/
 **/.idea/
 *.iml
 .vscode
+**/google-services.json
+**/firebase-admin*.json
+**/service-account*.json

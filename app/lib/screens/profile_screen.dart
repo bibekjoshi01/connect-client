@@ -2,7 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/components.dart';
-import '../models/app_preferences.dart';
+import '../calling/call_platform.dart';
 import 'settings_pages.dart';
 import '../auth/auth_controller.dart';
 import 'auth_screen.dart';
@@ -17,7 +17,7 @@ class ProfileScreen extends StatefulWidget {
     required this.onEditProfile,
     required this.onThemeChanged,
     required this.onLogout,
-    required this.preferences,
+    required this.platform,
   });
   final String username;
   final String cidn;
@@ -27,7 +27,7 @@ class ProfileScreen extends StatefulWidget {
   final ValueChanged<ThemeMode> onThemeChanged;
   final VoidCallback onLogout;
 
-  final AppPreferences preferences;
+  final CallPlatform platform;
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -234,16 +234,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _row(
               CupertinoIcons.bell,
               'Notifications & sounds',
-              () => _open(
-                PreferencesScreen(
-                  notifications: widget.preferences.notifications,
-                  sounds: widget.preferences.keypadSounds,
-                  onNotifications: (value) =>
-                      setState(() => widget.preferences.notifications = value),
-                  onSounds: (value) =>
-                      setState(() => widget.preferences.keypadSounds = value),
-                ),
-              ),
+              () => _open(PreferencesScreen(platform: widget.platform)),
             ),
           ],
         ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ui/components.dart';
+import '../calling/call_platform.dart';
 
 class MyCallIdScreen extends StatelessWidget {
   const MyCallIdScreen({super.key, required this.username, required this.cidn});
@@ -80,86 +81,122 @@ class MyCallIdScreen extends StatelessWidget {
   );
 }
 
-class PreferencesScreen extends StatelessWidget {
-  const PreferencesScreen({
-    super.key,
-    required this.notifications,
-    required this.sounds,
-    required this.onNotifications,
-    required this.onSounds,
-  });
-  final bool notifications;
-  final bool sounds;
-  final ValueChanged<bool> onNotifications;
-  final ValueChanged<bool> onSounds;
+class PreferencesScreen extends StatefulWidget {
+  const PreferencesScreen({super.key, required this.platform});
+  final CallPlatform platform;
   @override
-  Widget build(BuildContext context) => _PreferencesBody(
-    notifications: notifications,
-    sounds: sounds,
-    onNotifications: onNotifications,
-    onSounds: onSounds,
-  );
+  State<PreferencesScreen> createState() => _PreferencesScreenState();
 }
 
-class _PreferencesBody extends StatefulWidget {
-  const _PreferencesBody({
-    required this.notifications,
-    required this.sounds,
-    required this.onNotifications,
-    required this.onSounds,
-  });
-  final bool notifications;
-  final bool sounds;
-  final ValueChanged<bool> onNotifications;
-  final ValueChanged<bool> onSounds;
+class _PreferencesScreenState extends State<PreferencesScreen>
+    with WidgetsBindingObserver {
+  Map<String, bool> _flags = {};
+  bool _busy = false;
   @override
-  State<_PreferencesBody> createState() => _PreferencesBodyState();
-}
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
 
-class _PreferencesBodyState extends State<_PreferencesBody> {
-  late bool _notifications = widget.notifications;
-  late bool _sounds = widget.sounds;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final flags = await widget.platform.capabilities();
+    if (mounted) setState(() => _flags = flags);
+  }
+
+  Future<void> _enable() async {
+    setState(() => _busy = true);
+    final allowed = await widget.platform.enableNotifications();
+    await _refresh();
+    if (mounted) {
+      setState(() => _busy = false);
+      if (!allowed) {
+        showFeedback(context, 'Enable call notifications in Android settings.');
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-    appBar: AppBar(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('Notifications & sounds'),
-    ),
+    appBar: AppBar(title: const Text('Notifications & sounds')),
     body: SafeArea(
       child: PageContent(
         children: [
-          const SupportingText('Choose how Connect should get your attention.'),
-          const SectionLabel('Preferences'),
+          const SupportingText(
+            'Android manages incoming call alerts, ringtone, vibration and lock-screen visibility.',
+          ),
+          const SectionLabel('Incoming calls'),
           SurfaceCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                SwitchListTile.adaptive(
+                ListTile(
+                  leading: const Icon(CupertinoIcons.bell),
                   title: const Text('Call notifications'),
-                  subtitle: const Text('Show incoming and missed calls'),
-                  value: _notifications,
-                  onChanged: (value) {
-                    setState(() => _notifications = value);
-                    widget.onNotifications(value);
-                  },
+                  subtitle: Text(
+                    _flags['notifications'] == true
+                        ? 'Allowed'
+                        : 'Allow notifications to hear incoming calls',
+                  ),
                 ),
-                const Divider(indent: 16, height: .5),
-                SwitchListTile.adaptive(
-                  title: const Text('Keypad sounds'),
-                  subtitle: const Text('Play a tone when entering a CIDN'),
-                  value: _sounds,
-                  onChanged: (value) {
-                    setState(() => _sounds = value);
-                    widget.onSounds(value);
-                  },
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton(
+                      key: const ValueKey('enable-call-notifications'),
+                      onPressed: _busy || !widget.platform.enabled
+                          ? null
+                          : _enable,
+                      child: const Text('Enable'),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  title: const Text('Ringtone & vibration'),
+                  subtitle: const Text(
+                    'Change Incoming calls in Android notification settings',
+                  ),
+                  trailing: const Icon(CupertinoIcons.chevron_right),
+                  onTap: widget.platform.enabled
+                      ? widget.platform.settings
+                      : null,
+                ),
+                ListTile(
+                  title: const Text('Lock-screen calls'),
+                  subtitle: Text(
+                    _flags['full_screen'] == true
+                        ? 'Full-screen alerts allowed'
+                        : 'Allow full-screen alerts in Android settings',
+                  ),
+                  trailing: const Icon(CupertinoIcons.chevron_right),
+                  onTap: widget.platform.enabled
+                      ? widget.platform.fullScreenSettings
+                      : null,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SectionLabel('Delivery'),
+          SupportingText(
+            _flags['push'] == true
+                ? 'Incoming push is configured. Calls require an internet connection and an active account session.'
+                : 'Incoming push is not configured in this build. Add Firebase configuration when building for deployment.',
+          ),
+          const SizedBox(height: 20),
           const SupportingText(
-            'Preview preferences only. No sounds, notifications or Android permissions are used. Delivery will depend on Android settings and platform restrictions.',
+            'Force stopping the app prevents incoming notifications until you open it again. Device battery restrictions and Do Not Disturb can silence calls. No calls are placed or answered without your action.',
           ),
         ],
       ),
@@ -191,15 +228,15 @@ class HelpScreen extends StatelessWidget {
             ),
             (
               'How do I make a call?',
-              'Enter or paste a CIDN on the dialer, then tap the call button. Both apps must be open and connected. The other person can accept or reject your call.',
+              'Enter or paste a CIDN on the dialer, then tap the call button. The other person can accept or reject in the app or from an incoming-call notification. Incoming delivery needs notification permission and a build configured for push.',
             ),
             (
               'Are calls connected?',
-              'Voice calls work while both apps are open. Grant microphone access and wait for Connected. Background incoming calls are not available yet.',
+              'Grant microphone access and wait for Connected. An ongoing call can continue with the screen locked. Incoming notifications require Firebase configuration and Android notification permissions.',
             ),
             (
               'Where is my data saved?',
-              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Dialer input and preview preferences stay in memory.',
+              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Dialer input stays in memory. Android manages call notification settings.',
             ),
             (
               'Can I move to another device?',
@@ -224,7 +261,7 @@ class HelpScreen extends StatelessWidget {
           const Text('Version 0.1.0'),
           const SizedBox(height: 8),
           const SupportingText(
-            'Accounts and foreground voice calls are supported. Audio passes through the trusted Connect relay with TLS on each connection.',
+            'Accounts and native voice calls are supported. Audio passes through the trusted Connect relay with TLS on each connection.',
           ),
         ],
       ),

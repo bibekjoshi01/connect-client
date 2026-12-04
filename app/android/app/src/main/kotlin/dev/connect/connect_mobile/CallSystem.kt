@@ -1,0 +1,596 @@
+package dev.connect.connect_mobile
+
+import android.Manifest
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.telecom.DisconnectCause
+import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import androidx.core.content.ContextCompat
+import androidx.core.telecom.CallAttributesCompat
+import androidx.core.telecom.CallControlResult
+import androidx.core.telecom.CallControlScope
+import androidx.core.telecom.CallEndpointCompat
+import androidx.core.telecom.CallsManager
+import io.flutter.plugin.common.MethodChannel
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.*
+
+internal data class SystemCall(
+    val id: String,
+    val name: String,
+    val cidn: String,
+    val incoming: Boolean,
+    val state: String,
+    val deadline: Long,
+    val audioActive: Boolean = false,
+    val connectedAt: Long = 0,
+)
+
+class CallSystem(private val app: ConnectApplication) {
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private var channel: MethodChannel? = null
+    private var activity: Activity? = null
+    private var notificationsPermission: MethodChannel.Result? = null
+    @Volatile private var current: SystemCall? = null
+    private var control: CallControlScope? = null
+    private var registration: Job? = null
+    private var ready = CompletableDeferred<CallControlScope>()
+    private var endpoints = emptyList<CallEndpointCompat>()
+    private var speaker = false
+    private var osMuted = false
+    @Volatile private var active = false
+    private var wake: PowerManager.WakeLock? = null
+    private var pendingAction: Map<String, String>? = null
+    private var ringingHint: SystemCall? = null
+    private var callsManager: CallsManager? = null
+    private var telecomActive = false
+    private var ringback: ToneGenerator? = null
+    private var proximity: PowerManager.WakeLock? = null
+    private var endpointType = CallEndpointCompat.TYPE_EARPIECE
+    private val actionPrefs = app.getSharedPreferences("call_actions", Context.MODE_PRIVATE)
+    private val terminal = ArrayDeque<String>()
+
+    internal fun currentId() = current?.id
+
+    internal fun serviceLost(id: String?) {
+        if (id != null && current?.id == id) {
+            app.audio?.interrupt(id)
+            action(id, "platform_error")
+            end(id)
+        }
+    }
+
+    fun pushTokenChanged() {
+        channel?.invokeMethod("pushTokenChanged", null)
+    }
+
+    init {
+        val ring =
+            NotificationChannel(
+                "connect_incoming",
+                "Incoming calls",
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+        ring.setSound(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build(),
+        )
+        ring.enableVibration(true)
+        manager.createNotificationChannel(ring)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                "connect_ongoing",
+                "Active calls",
+                NotificationManager.IMPORTANCE_LOW,
+            )
+        )
+    }
+
+    internal fun hasCall(id: String) = current?.id == id && active
+
+    internal fun isMuted(id: String) = current?.id == id && osMuted
+
+    internal fun isSpeaker(id: String) = current?.id == id && speaker
+
+    fun attach(value: Activity) {
+        activity = value
+        channel?.invokeMethod("foreground", true)
+    }
+
+    fun detach(value: Activity) {
+        if (activity === value) {
+            activity = null
+            channel?.invokeMethod("foreground", false)
+        }
+    }
+
+    fun bind(value: MethodChannel) {
+        channel = value
+        value.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "update" -> {
+                    val map = call.arguments as? Map<*, *>
+                    val id = map?.get("call_id") as? String
+                    if (id == null || !validId(id)) {
+                        result.error("invalid", "Invalid call", null)
+                    } else {
+                        val state = map["state"] as? String ?: "ended"
+                        if (state == "ended") end(id)
+                        else
+                            update(
+                                SystemCall(
+                                    id,
+                                    (map["username"] as? String).orEmpty().take(32),
+                                    (map["cidn"] as? String).orEmpty().take(10),
+                                    map["incoming"] == true,
+                                    state,
+                                    (map["deadline_ms"] as? Number)?.toLong()
+                                        ?: System.currentTimeMillis() + 30000,
+                                    map["audio_active"] == true,
+                                )
+                            )
+                        result.success(null)
+                    }
+                }
+                "isForeground" -> result.success(activity != null)
+                "action" -> {
+                    result.success(pendingAction)
+                    pendingAction = null
+                }
+                "notificationPermission" -> {
+                    val host = activity
+                    if (
+                        Build.VERSION.SDK_INT < 33 ||
+                            app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                                PackageManager.PERMISSION_GRANTED
+                    )
+                        result.success(true)
+                    else if (host == null || notificationsPermission != null) result.success(false)
+                    else {
+                        notificationsPermission = result
+                        host.requestPermissions(
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            8102,
+                        )
+                    }
+                }
+                "capabilities" ->
+                    result.success(
+                        mapOf(
+                            "notifications" to manager.areNotificationsEnabled(),
+                            "full_screen" to
+                                (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
+                            "push" to com.google.firebase.FirebaseApp.getApps(app).isNotEmpty(),
+                        )
+                    )
+                "pushToken" -> {
+                    if (com.google.firebase.FirebaseApp.getApps(app).isEmpty()) result.success(null)
+                    else
+                        com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                            .token
+                            .addOnSuccessListener { result.success(it) }
+                            .addOnFailureListener { result.success(null) }
+                }
+                "fullScreenSettings" -> {
+                    if (Build.VERSION.SDK_INT >= 34)
+                        activity?.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                Uri.parse("package:${app.packageName}"),
+                            )
+                        )
+                    result.success(null)
+                }
+                "notificationSettings" -> {
+                    activity?.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                    )
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    fun permissionResult(code: Int, grants: IntArray) {
+        if (code == 8102) {
+            notificationsPermission?.success(
+                grants.isNotEmpty() && grants[0] == PackageManager.PERMISSION_GRANTED
+            )
+            notificationsPermission = null
+        }
+    }
+
+    private fun update(call: SystemCall) {
+        if (!validId(call.id)) return
+        if (current?.id != call.id) {
+            current?.let { end(it.id) }
+            current = call
+            ready = CompletableDeferred()
+            active = false
+            telecomActive = false
+            try {
+                ContextCompat.startForegroundService(
+                    app,
+                    Intent(app, OngoingCallService::class.java),
+                )
+            } catch (_: Exception) {
+                action(call.id, "platform_error")
+                return
+            }
+        } else current = call.copy(connectedAt = current!!.connectedAt)
+        if (call.audioActive && current!!.connectedAt == 0L)
+            current = current!!.copy(connectedAt = System.currentTimeMillis())
+        if (!call.incoming && call.state == "ringing") {
+            if (ringback == null)
+                try {
+                    ringback =
+                        ToneGenerator(AudioManager.STREAM_VOICE_CALL, 50).apply {
+                            startTone(ToneGenerator.TONE_SUP_RINGTONE)
+                        }
+                } catch (_: Exception) {}
+        } else stopRingback()
+        manager.cancel(INCOMING_ID)
+        manager.notify(ONGOING_ID, notification(current!!))
+        if (call.incoming && call.state == "ringing")
+            main.postDelayed(
+                {
+                    if (
+                        current?.id == call.id &&
+                            current?.state == "ringing" &&
+                            System.currentTimeMillis() >= call.deadline
+                    ) {
+                        action(call.id, "end")
+                        end(call.id)
+                    }
+                },
+                (call.deadline - System.currentTimeMillis()).coerceIn(0, 30000),
+            )
+    }
+
+    internal fun serviceStarted(service: Service) {
+        val call =
+            current
+                ?: run {
+                    service.stopSelf()
+                    return
+                }
+        try {
+            val n = notification(call)
+            if (Build.VERSION.SDK_INT >= 29)
+                service.startForeground(
+                    ONGOING_ID,
+                    n,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
+                )
+            else service.startForeground(ONGOING_ID, n)
+            val manager = CallsManager(service)
+            callsManager = manager
+            manager.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
+            if (registration != null) return
+            registration =
+                scope.launch {
+                    try {
+                        manager.addCall(
+                            CallAttributesCompat(
+                                displayName = call.name.ifEmpty { call.cidn },
+                                address = Uri.parse("connect:${call.cidn}"),
+                                direction =
+                                    if (call.incoming) CallAttributesCompat.DIRECTION_INCOMING
+                                    else CallAttributesCompat.DIRECTION_OUTGOING,
+                                callType = CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
+                                callCapabilities = 0,
+                            ),
+                            onAnswer = {
+                                telecomActive = true
+                                launchAnswer(call.id)
+                            },
+                            onDisconnect = {
+                                action(call.id, "end")
+                                end(call.id)
+                            },
+                            onSetActive = { telecomActive = true },
+                            onSetInactive = {
+                                action(call.id, "end")
+                                end(call.id)
+                            },
+                        ) {
+                            control = this
+                            ready.complete(this)
+                            launch { availableEndpoints.collect { endpoints = it } }
+                            launch {
+                                currentCallEndpoint.collect {
+                                    endpointType = it.type
+                                    speaker = it.type == CallEndpointCompat.TYPE_SPEAKER
+                                    syncProximity()
+                                    channel?.invokeMethod(
+                                        "route",
+                                        mapOf("call_id" to call.id, "speaker" to speaker),
+                                    )
+                                }
+                            }
+                            launch {
+                                isMuted.collect {
+                                    osMuted = it
+                                    app.audio?.systemMute(call.id, it)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        if (current?.id == call.id) action(call.id, "platform_error")
+                    }
+                }
+        } catch (_: Exception) {
+            action(call.id, "platform_error")
+            end(call.id)
+        }
+    }
+
+    internal fun prepareAudio(id: String, done: (Boolean) -> Unit) {
+        scope.launch {
+            try {
+                val c = withTimeout(5000) { ready.await() }
+                check(current?.id == id)
+                val result =
+                    if (telecomActive) CallControlResult.Success()
+                    else if (current!!.incoming) c.answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL)
+                    else c.setActive()
+                check(result is CallControlResult.Success)
+                telecomActive = true
+                active = true
+                stopRingback()
+                syncProximity()
+                OngoingCallService.promoteMicrophone(app, notification(current!!))
+                val power = app.getSystemService(PowerManager::class.java)
+                if (wake == null)
+                    wake =
+                        power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "connect:call").apply {
+                            setReferenceCounted(false)
+                            acquire(4 * 60 * 60 * 1000L)
+                        }
+                done(true)
+            } catch (_: Exception) {
+                done(false)
+            }
+        }
+    }
+
+    internal fun route(id: String, loud: Boolean, done: (Boolean?) -> Unit) {
+        scope.launch {
+            try {
+                check(current?.id == id)
+                val endpoint =
+                    if (loud) endpoints.firstOrNull { it.type == CallEndpointCompat.TYPE_SPEAKER }
+                    else
+                        endpoints.firstOrNull {
+                            it.type == CallEndpointCompat.TYPE_BLUETOOTH ||
+                                it.type == CallEndpointCompat.TYPE_WIRED_HEADSET
+                        } ?: endpoints.firstOrNull { it.type == CallEndpointCompat.TYPE_EARPIECE }
+                check(endpoint != null)
+                check(control?.requestEndpointChange(endpoint) is CallControlResult.Success)
+                endpointType = endpoint.type
+                speaker = endpoint.type == CallEndpointCompat.TYPE_SPEAKER
+                syncProximity()
+                done(speaker)
+            } catch (_: Exception) {
+                done(null)
+            }
+        }
+    }
+
+    fun intent(intent: Intent?): Boolean {
+        val id = intent?.getStringExtra("call_id") ?: return false
+        if (!validId(id)) return false
+        val nonce = intent.getStringExtra("action_nonce") ?: return false
+        val expected = actionPrefs.getString(id, null) ?: return false
+        if (!MessageDigest.isEqual(nonce.toByteArray(), expected.toByteArray())) return false
+        val kind = intent.getStringExtra("call_action") ?: "open"
+        if (kind !in setOf("open", "answer", "end")) return false
+        pendingAction = mapOf("call_id" to id, "action" to kind)
+        channel?.invokeMethod("actionAvailable", null)
+        return true
+    }
+
+    internal fun action(id: String, kind: String) {
+        if (current?.id != id) return
+        pendingAction = mapOf("call_id" to id, "action" to kind)
+        channel?.invokeMethod("actionAvailable", null)
+    }
+
+    private fun launchAnswer(id: String) {
+        val intent =
+            actionIntent(id, "answer")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        try {
+            app.startActivity(intent)
+        } catch (_: Exception) {
+            /* The existing call notification remains actionable. */
+        }
+    }
+
+    private fun end(id: String) {
+        if (ringingHint?.id == id) {
+            ringingHint = null
+            manager.cancel(INCOMING_ID)
+        }
+        if (current?.id != id) return
+        app.audio?.interrupt(id)
+        current = null
+        active = false
+        telecomActive = false
+        stopRingback()
+        syncProximity()
+        actionPrefs.edit().remove(id).apply()
+        manager.cancel(INCOMING_ID)
+        manager.cancel(ONGOING_ID)
+        if (wake?.isHeld == true) wake?.release()
+        wake = null
+        val old = control
+        val oldJob = registration
+        control = null
+        registration = null
+        scope.launch {
+            try {
+                old?.disconnect(DisconnectCause(DisconnectCause.LOCAL))
+            } catch (_: Exception) {} finally {
+                oldJob?.cancel()
+            }
+        }
+        app.stopService(Intent(app, OngoingCallService::class.java))
+    }
+
+    fun showPush(data: Map<String, String>) {
+        val id = data["call_id"] ?: return
+        if (!validId(id)) return
+        if (data["kind"] == "call_ended") {
+            if (terminal.size >= 16) terminal.removeFirst()
+            terminal.addLast(id)
+            if (ringingHint?.id == id) {
+                ringingHint = null
+                manager.cancel(INCOMING_ID)
+            }
+            return
+        }
+        if (current != null || terminal.contains(id) || data["kind"] != "incoming_call") return
+        val deadline =
+            try {
+                Instant.parse(data["deadline"]).toEpochMilli()
+            } catch (_: Exception) {
+                return
+            }
+        if (deadline <= System.currentTimeMillis() || deadline > System.currentTimeMillis() + 60000)
+            return
+        val cidn = data["cidn"] ?: return
+        val name = data["username"] ?: return
+        if (!Regex("[0-9]{10}").matches(cidn) || !Regex("[a-z][a-z0-9_]{2,31}").matches(name))
+            return
+        val call = SystemCall(id, name, cidn, true, "ringing", deadline)
+        ringingHint = call
+        manager.notify(INCOMING_ID, notification(call))
+    }
+
+    internal fun notification(call: SystemCall): Notification {
+        val incoming = call.incoming && call.state == "ringing"
+        val person =
+            Person.Builder().setName(call.name.ifEmpty { call.cidn }).setImportant(true).build()
+        val open =
+            PendingIntent.getActivity(
+                app,
+                0,
+                actionIntent(call.id, "open"),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        fun pending(action: String): PendingIntent =
+            PendingIntent.getActivity(
+                app,
+                0,
+                actionIntent(call.id, action),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        val builder =
+            NotificationCompat.Builder(app, if (incoming) "connect_incoming" else "connect_ongoing")
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setContentTitle(person.name)
+                .setContentText(
+                    if (incoming) "Incoming Connect call"
+                    else if (call.state == "connected") "Voice call" else "Connecting…"
+                )
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true)
+        if (call.audioActive && call.connectedAt > 0)
+            builder.setWhen(call.connectedAt).setUsesChronometer(true)
+        if (incoming) {
+            builder
+                .setStyle(
+                    NotificationCompat.CallStyle.forIncomingCall(
+                        person,
+                        pending("end"),
+                        pending("answer"),
+                    )
+                )
+                .setTimeoutAfter((call.deadline - System.currentTimeMillis()).coerceIn(1, 30000))
+            if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())
+                builder.setFullScreenIntent(open, true)
+        } else builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, pending("end")))
+        return builder.build().apply { if (incoming) flags = flags or Notification.FLAG_INSISTENT }
+    }
+
+    // Immutable PendingIntents bind notification consent to an unguessable private
+    // nonce. Arbitrary extras sent to the exported launcher cannot answer a call.
+    private fun actionIntent(id: String, action: String): Intent {
+        val nonce =
+            actionPrefs.getString(id, null)
+                ?: UUID.randomUUID().toString().also {
+                    actionPrefs.edit().clear().putString(id, it).apply()
+                }
+        return Intent(app, MainActivity::class.java)
+            .setData(Uri.parse("connect-call://$id/$action"))
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra("call_id", id)
+            .putExtra("call_action", action)
+            .putExtra("action_nonce", nonce)
+    }
+
+    private fun stopRingback() {
+        ringback?.stopTone()
+        ringback?.release()
+        ringback = null
+    }
+
+    private fun syncProximity() {
+        val shouldLock = active && endpointType == CallEndpointCompat.TYPE_EARPIECE
+        if (!shouldLock) {
+            if (proximity?.isHeld == true) proximity?.release()
+            proximity = null
+            return
+        }
+        if (proximity != null) return
+        val power = app.getSystemService(PowerManager::class.java)
+        if (!power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
+        try {
+            proximity =
+                power
+                    .newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "connect:proximity")
+                    .apply {
+                        setReferenceCounted(false)
+                        acquire(4 * 60 * 60 * 1000L)
+                    }
+        } catch (_: Exception) {
+            proximity = null
+        }
+    }
+
+    companion object {
+        const val INCOMING_ID = 7101
+        const val ONGOING_ID = 7102
+
+        fun validId(id: String) = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(id)
+    }
+}

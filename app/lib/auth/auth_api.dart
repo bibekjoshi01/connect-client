@@ -240,4 +240,13 @@ class AuthApi {
       codes: (json['recovery_codes'] as List).cast<String>(),
     ),
   );
+  Future<void> registerPush(String token, String address) async {
+    await _request(
+      'PUT',
+      '/v1/me/push-token',
+      token: token,
+      body: {'token': address},
+      expected: 204,
+    );
+  }
 }

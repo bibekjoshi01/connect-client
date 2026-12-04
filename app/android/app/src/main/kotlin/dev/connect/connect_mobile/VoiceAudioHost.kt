@@ -6,14 +6,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -26,7 +22,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 // Android owns device I/O/routing. Only encoded RTP frames cross the Flutter bridge.
-internal class VoiceAudioHost(private val activity: Activity, private val channel: MethodChannel) {
+class VoiceAudioHost(
+    private val context: Context,
+    private val channel: MethodChannel,
+    private val system: CallSystem,
+) {
+    private var activity: Activity? = null
+
+    fun attach(host: Activity) {
+        activity = host
+        onForeground()
+    }
+
+    fun interrupt(id: String) {
+        if (session?.id == id) stopCurrent("interrupted")
+    }
+
+    fun systemMute(id: String, value: Boolean) {
+        if (session?.id == id) {
+            session?.systemMute(value)
+            emit(id, "mute", value)
+        }
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val executor = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(8))
     private val stateLock = Any()
@@ -39,17 +57,35 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
     private var permission: MethodChannel.Result? = null
     private var packetInFlight = false
 
-    init { channel.setMethodCallHandler(::handle) }
-    fun onForeground() { synchronized(stateLock) { foreground = true } }
-    fun onBackground() { synchronized(stateLock) { foreground = false; stopCurrent("background") } }
+    init {
+        channel.setMethodCallHandler(::handle)
+    }
+
+    fun onForeground() {
+        synchronized(stateLock) { foreground = true }
+    }
+
+    fun onBackground() {
+        synchronized(stateLock) {
+            foreground = false
+            activity = null
+            if (session?.id?.let(system::hasCall) != true) stopCurrent("background")
+        }
+    }
+
     fun permissionResult(requestCode: Int, grants: IntArray) {
         if (requestCode != 8101) return
-        val pending = permission; permission = null
-        pending?.success(foreground && grants.isNotEmpty() && grants[0] == PackageManager.PERMISSION_GRANTED)
+        val pending = permission
+        permission = null
+        pending?.success(
+            foreground && grants.isNotEmpty() && grants[0] == PackageManager.PERMISSION_GRANTED
+        )
     }
+
     private fun emit(id: String, name: String, value: Any) {
         if (!closed) channel.invokeMethod(name, mapOf("call_id" to id, "value" to value))
     }
+
     // One acknowledged platform message in flight. A stalled Dart isolate cannot
     // build an unbounded engine message queue or keep capture alive indefinitely.
     private fun emitPacket(id: String, packet: ByteArray) {
@@ -60,69 +96,133 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
             if (epoch.get() == generation && packetInFlight) stopCurrent("interrupted")
         }
         main.postDelayed(timeout, 2000)
-        channel.invokeMethod("packet", mapOf("call_id" to id, "value" to packet), object : MethodChannel.Result {
-            override fun success(result: Any?) {
-                main.removeCallbacks(timeout)
-                if (epoch.get() == generation) packetInFlight = false
-            }
-            override fun error(code: String, message: String?, details: Any?) {
-                main.removeCallbacks(timeout)
-                if (epoch.get() == generation) stopCurrent("interrupted")
-            }
-            override fun notImplemented() {
-                main.removeCallbacks(timeout)
-                if (epoch.get() == generation) stopCurrent("interrupted")
-            }
-        })
+        channel.invokeMethod(
+            "packet",
+            mapOf("call_id" to id, "value" to packet),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    main.removeCallbacks(timeout)
+                    if (epoch.get() == generation) packetInFlight = false
+                }
+
+                override fun error(code: String, message: String?, details: Any?) {
+                    main.removeCallbacks(timeout)
+                    if (epoch.get() == generation) stopCurrent("interrupted")
+                }
+
+                override fun notImplemented() {
+                    main.removeCallbacks(timeout)
+                    if (epoch.get() == generation) stopCurrent("interrupted")
+                }
+            },
+        )
     }
+
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
-        if (closed) { result.error("unavailable", "Audio unavailable", null); return }
+        if (closed) {
+            result.error("unavailable", "Audio unavailable", null)
+            return
+        }
         if (call.method == "permission") {
-            if (!foreground) { result.success(false); return }
-            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (!foreground && session == null) {
+                result.success(false)
+                return
+            }
+            if (
+                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            ) {
                 result.success(true)
             } else if (permission != null) {
                 result.error("busy", "Permission request in progress", null)
             } else {
                 permission = result
-                activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 8101)
+                activity?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 8101)
+                    ?: run {
+                        permission = null
+                        result.success(false)
+                    }
             }
             return
         }
         val id = call.argument<String>("call_id")
         if (id == null || !Regex("[0-9a-f-]{36}").matches(id)) {
-            result.error("invalid", "Invalid audio call", null); return
+            result.error("invalid", "Invalid audio call", null)
+            return
         }
         when (call.method) {
             "start" -> {
-                if (!foreground || activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    result.error("permission", "Microphone permission required", null); return
+                if (
+                    (!foreground && !system.hasCall(id)) ||
+                        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                            PackageManager.PERMISSION_GRANTED
+                ) {
+                    result.error("permission", "Microphone permission required", null)
+                    return
                 }
                 val ssrc = call.argument<Number>("ssrc")?.toLong() ?: 0
                 val sequence = call.argument<Number>("sequence")?.toInt() ?: -1
                 val timestamp = call.argument<Number>("timestamp")?.toLong() ?: -1
-                if (ssrc !in 1..0xffffffffL || sequence !in 0..65535 || timestamp !in 0..0xffffffffL || session != null || !starting.compareAndSet(false, true)) {
-                    result.error("busy", "Audio unavailable", null); return
+                if (
+                    ssrc !in 1..0xffffffffL ||
+                        sequence !in 0..65535 ||
+                        timestamp !in 0..0xffffffffL ||
+                        session != null ||
+                        !starting.compareAndSet(false, true)
+                ) {
+                    result.error("busy", "Audio unavailable", null)
+                    return
                 }
                 val generation = epoch.incrementAndGet()
                 startingId = id
-                executor.execute {
-                    var created: VoiceSession? = null
-                    try {
-                        created = VoiceSession(activity, id, ssrc, sequence, timestamp,
-                            { packet -> emitPacket(id, packet) },
-                            { main.post { if (session?.id == id) stopCurrent("interrupted") } })
-                        synchronized(stateLock) {
-                            if (closed || !foreground || epoch.get() != generation) throw IllegalStateException()
-                            session = created
-                            created.start()
+                system.prepareAudio(id) { prepared ->
+                    if (!prepared) {
+                        startingId = null
+                        starting.set(false)
+                        result.error("unavailable", "Call audio unavailable", null)
+                        return@prepareAudio
+                    }
+                    executor.execute {
+                        var created: VoiceSession? = null
+                        try {
+                            created =
+                                VoiceSession(
+                                    id,
+                                    ssrc,
+                                    sequence,
+                                    timestamp,
+                                    { packet -> emitPacket(id, packet) },
+                                    {
+                                        main.post {
+                                            if (session?.id == id) stopCurrent("interrupted")
+                                        }
+                                    },
+                                )
+                            synchronized(stateLock) {
+                                if (
+                                    closed ||
+                                        (!foreground && !system.hasCall(id)) ||
+                                        epoch.get() != generation
+                                )
+                                    throw IllegalStateException()
+                                session = created
+                                created.systemMute(system.isMuted(id))
+                                created.start()
+                            }
+                            main.post {
+                                emit(id, "mute", system.isMuted(id))
+                                result.success(system.isSpeaker(id))
+                            }
+                        } catch (_: Exception) {
+                            created?.stopNow()
+                            created?.release()
+                            if (session === created) session = null
+                            main.post { result.error("unavailable", "Audio unavailable", null) }
+                        } finally {
+                            startingId = null
+                            starting.set(false)
                         }
-                        main.post { result.success(created.speaker) }
-                    } catch (_: Exception) {
-                        created?.stopNow(); created?.release()
-                        if (session === created) session = null
-                        main.post { result.error("unavailable", "Audio unavailable", null) }
-                    } finally { startingId = null; starting.set(false) }
+                    }
                 }
             }
             "receive" -> {
@@ -132,52 +232,111 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
             }
             "mute" -> {
                 val current = session
-                if (current?.id != id) { result.success(false); return }
+                if (current?.id != id) {
+                    result.success(false)
+                    return
+                }
                 current.mute(call.argument<Boolean>("muted") == true)
                 result.success(true)
             }
             "speaker" -> {
                 val current = session
-                if (current?.id == id && current.route(call.argument<Boolean>("speaker") == true)) result.success(current.speaker)
-                else result.error("unavailable", "Audio route unavailable", null)
+                if (current?.id != id) {
+                    result.error("unavailable", "Audio route unavailable", null)
+                    return
+                }
+                system.route(id, call.argument<Boolean>("speaker") == true) { actual ->
+                    if (actual == null) result.error("unavailable", "Audio route unavailable", null)
+                    else result.success(actual)
+                }
             }
-            "stop" -> { if (session?.id == id || startingId == id) stopCurrent(null); result.success(null) }
+            "stop" -> {
+                if (session?.id == id || startingId == id) stopCurrent(null)
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }
-    private fun stopCurrent(error: String?) = synchronized(stateLock) {
-        epoch.incrementAndGet()
-        packetInFlight = false
-        val old = session; session = null
-        old?.stopNow()
-        if (old != null) {
-            if (error != null) emit(old.id, "error", error)
-            executor.execute { old.release() }
+
+    private fun stopCurrent(error: String?) =
+        synchronized(stateLock) {
+            epoch.incrementAndGet()
+            packetInFlight = false
+            val old = session
+            session = null
+            old?.stopNow()
+            if (old != null) {
+                if (error != null) emit(old.id, "error", error)
+                executor.execute { old.release() }
+            }
         }
-    }
+
     fun close() {
-        stopCurrent(null); closed = true
-        permission?.error("unavailable", "Audio unavailable", null); permission = null
-        channel.setMethodCallHandler(null); executor.shutdown()
+        stopCurrent(null)
+        closed = true
+        permission?.error("unavailable", "Audio unavailable", null)
+        permission = null
+        channel.setMethodCallHandler(null)
+        executor.shutdown()
     }
 }
 
-private interface AudioCapture { fun read(frame: ShortArray): Boolean; fun start(); fun stop(); fun release() }
-private interface AudioPlayback { fun write(frame: ShortArray): Boolean; fun start(); fun stop(); fun release() }
+private interface AudioCapture {
+    fun read(frame: ShortArray): Boolean
+
+    fun start()
+
+    fun stop()
+
+    fun release()
+}
+
+private interface AudioPlayback {
+    fun write(frame: ShortArray): Boolean
+
+    fun start()
+
+    fun stop()
+
+    fun release()
+}
+
 // Permission is checked at the channel boundary; revocation is handled as an audio failure.
 @SuppressLint("MissingPermission")
 private class AndroidCapture : AudioCapture {
     private val record: AudioRecord
+
     init {
-        val minimum = AudioRecord.getMinBufferSize(8000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val minimum =
+            AudioRecord.getMinBufferSize(
+                8000,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
         require(minimum > 0)
-        record = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(8000).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(minimum, 1280)).build()
-        if (record.state != AudioRecord.STATE_INITIALIZED) { record.release(); error("Audio unavailable") }
+        record =
+            AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(8000)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setBufferSizeInBytes(maxOf(minimum, 1280))
+                .build()
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            error("Audio unavailable")
+        }
     }
-    override fun start() { record.startRecording(); check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) }
+
+    override fun start() {
+        record.startRecording()
+        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+    }
+
     override fun read(frame: ShortArray): Boolean {
         var offset = 0
         while (offset < frame.size) {
@@ -187,22 +346,57 @@ private class AndroidCapture : AudioCapture {
         }
         return true
     }
-    override fun stop() { try { record.stop() } catch (_: Exception) {} }
-    override fun release() { record.release() }
+
+    override fun stop() {
+        try {
+            record.stop()
+        } catch (_: Exception) {}
+    }
+
+    override fun release() {
+        record.release()
+    }
 }
+
 private class AndroidPlayback : AudioPlayback {
     private val track: AudioTrack
+
     init {
-        val minimum = AudioTrack.getMinBufferSize(8000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val minimum =
+            AudioTrack.getMinBufferSize(
+                8000,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
         require(minimum > 0)
-        track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(8000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(maxOf(minimum, 640)).build()
-        if (track.state != AudioTrack.STATE_INITIALIZED) { track.release(); error("Audio unavailable") }
+        track =
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(8000)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(maxOf(minimum, 640))
+                .build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            error("Audio unavailable")
+        }
     }
-    override fun start() { track.play() }
+
+    override fun start() {
+        track.play()
+    }
+
     override fun write(frame: ShortArray): Boolean {
         var offset = 0
         while (offset < frame.size) {
@@ -212,15 +406,27 @@ private class AndroidPlayback : AudioPlayback {
         }
         return true
     }
-    override fun stop() { try { track.pause(); track.flush() } catch (_: Exception) {} }
-    override fun release() { track.release() }
+
+    override fun stop() {
+        try {
+            track.pause()
+            track.flush()
+        } catch (_: Exception) {}
+    }
+
+    override fun release() {
+        track.release()
+    }
 }
-private class VoiceSession(context: Context, val id: String, ssrc: Long, sequence: Int, timestamp: Long,
-    private val captured: (ByteArray) -> Unit, private val interrupted: () -> Unit) {
-    private val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val previousMode = manager.mode
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { if (it < 0) interrupted() }
-    private var focusRequest: AudioFocusRequest? = null
+
+private class VoiceSession(
+    val id: String,
+    ssrc: Long,
+    sequence: Int,
+    timestamp: Long,
+    private val captured: (ByteArray) -> Unit,
+    private val interrupted: () -> Unit,
+) {
     private var capture: AudioCapture? = null
     private var playback: AudioPlayback? = null
     @Volatile private var handle: Long = 0
@@ -230,91 +436,112 @@ private class VoiceSession(context: Context, val id: String, ssrc: Long, sequenc
     private val pump = AtomicBoolean()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
-    @Volatile var muted = false
-    @Volatile var speaker = false
-        private set
+    @Volatile private var localMuted = false
+    @Volatile private var osMuted = false
+
     init {
         try {
-            val focus = if (Build.VERSION.SDK_INT >= 26) {
-                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).build())
-                    .setOnAudioFocusChangeListener(focusListener, main).build()
-                manager.requestAudioFocus(focusRequest!!)
-            } else {
-                @Suppress("DEPRECATION")
-                manager.requestAudioFocus(focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            }
-            check(focus == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            manager.mode = AudioManager.MODE_IN_COMMUNICATION
-            route(false)
-            capture = AndroidCapture(); playback = AndroidPlayback()
-            handle = NativeVoice.create(ssrc, sequence, timestamp); check(handle != 0L)
-        } catch (error: Exception) { release(); throw error }
+            capture = AndroidCapture()
+            playback = AndroidPlayback()
+            handle = NativeVoice.create(ssrc, sequence, timestamp)
+            check(handle != 0L)
+        } catch (error: Exception) {
+            release()
+            throw error
+        }
     }
+
     fun start() {
-        running = true; playback!!.start(); capture!!.start()
-        recording = Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            try {
-                val frame = ShortArray(160)
-                while (running) {
-                    if (!capture!!.read(frame)) break
-                    if (!running) break
-                    val packet = NativeVoice.capture(handle, frame, muted) ?: break
-                    if (!queue.offer(packet)) { queue.poll(); queue.offer(packet) }
-                    postPump()
-                }
-            } catch (_: Exception) {} finally { if (running) interrupted() }
-        }, "connect-capture").apply { start() }
-        playing = Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            try {
-                while (running) {
-                    val frame = NativeVoice.playout(handle) ?: break
-                    if (!playback!!.write(frame)) break
-                }
-            } catch (_: Exception) {} finally { if (running) interrupted() }
-        }, "connect-playback").apply { start() }
+        running = true
+        playback!!.start()
+        capture!!.start()
+        recording =
+            Thread(
+                    {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                        try {
+                            val frame = ShortArray(160)
+                            while (running) {
+                                if (!capture!!.read(frame)) break
+                                if (!running) break
+                                val packet =
+                                    NativeVoice.capture(handle, frame, localMuted || osMuted)
+                                        ?: break
+                                if (!queue.offer(packet)) {
+                                    queue.poll()
+                                    queue.offer(packet)
+                                }
+                                postPump()
+                            }
+                        } catch (_: Exception) {} finally {
+                            if (running) interrupted()
+                        }
+                    },
+                    "connect-capture",
+                )
+                .apply { start() }
+        playing =
+            Thread(
+                    {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                        try {
+                            while (running) {
+                                val frame = NativeVoice.playout(handle) ?: break
+                                if (!playback!!.write(frame)) break
+                            }
+                        } catch (_: Exception) {} finally {
+                            if (running) interrupted()
+                        }
+                    },
+                    "connect-playback",
+                )
+                .apply { start() }
     }
+
     private fun postPump() {
         if (!pump.compareAndSet(false, true)) return
         main.post {
             pump.set(false)
-            if (!running) { queue.clear(); return@post }
+            if (!running) {
+                queue.clear()
+                return@post
+            }
             repeat(6) { queue.poll()?.let(captured) }
             if (queue.isNotEmpty()) postPump()
         }
     }
-    fun mute(value: Boolean) { muted = value; if (value) queue.clear() }
-    fun receive(packet: ByteArray): Boolean = running && NativeVoice.receive(handle, packet)
-    fun route(loud: Boolean): Boolean {
-        var actualLoud = loud
-        val ok = if (Build.VERSION.SDK_INT >= 31) {
-            val types = if (loud) listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) else
-                listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
-            val devices = manager.availableCommunicationDevices
-            val device = types.firstNotNullOfOrNull { type -> devices.firstOrNull { it.type == type } }
-                ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            actualLoud = device?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-            device != null && manager.setCommunicationDevice(device)
-        } else {
-            @Suppress("DEPRECATION")
-            manager.isSpeakerphoneOn = loud
-            true
-        }
-        if (ok) speaker = actualLoud
-        return ok
+
+    fun mute(value: Boolean) {
+        localMuted = value
+        if (value) queue.clear()
     }
-    fun stopNow() { running = false; queue.clear(); capture?.stop(); playback?.stop() }
-    @Synchronized fun release() {
+
+    fun systemMute(value: Boolean) {
+        osMuted = value
+        if (value) queue.clear()
+    }
+
+    fun receive(packet: ByteArray): Boolean = running && NativeVoice.receive(handle, packet)
+
+    fun stopNow() {
+        running = false
+        queue.clear()
+        capture?.stop()
+        playback?.stop()
+    }
+
+    @Synchronized
+    fun release() {
         stopNow()
-        recording?.join(1000); playing?.join(1000)
-        capture?.release(); playback?.release(); capture = null; playback = null
-        if (handle != 0L) { NativeVoice.close(handle); handle = 0 }
-        if (Build.VERSION.SDK_INT >= 31) manager.clearCommunicationDevice()
-        manager.mode = previousMode
-        if (Build.VERSION.SDK_INT >= 26) focusRequest?.let(manager::abandonAudioFocusRequest)
-        else { @Suppress("DEPRECATION") manager.abandonAudioFocus(focusListener) }
+        recording?.join(1000)
+        playing?.join(1000)
+        capture?.release()
+        playback?.release()
+        capture = null
+        playback = null
+        if (handle != 0L) {
+            NativeVoice.close(handle)
+            handle = 0
+        }
     }
 }

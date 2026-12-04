@@ -23,13 +23,14 @@ export ANDROID_HOME := $(ROOT_DIR)/.tools/android-sdk
 endif
 endif
 
-.PHONY: help deps run apk build check app-check device-qa format app-format native-build native-test native-check native-format native-format-check
+.PHONY: help deps run apk release build check app-check device-qa format app-format native-build native-test native-check native-format native-format-check
 
 help:
 	@echo 'Run these commands from the connect-client root:'
 	@echo '  make deps          Resolve locked Flutter dependencies'
 	@echo '  make run           Run on a device/emulator (optional ARGS="-d DEVICE_ID")'
 	@echo '  make apk           Build the Android debug APK'
+	@echo '  make release       Build a signed release APK (private Firebase/signing config required)'
 	@echo '  make build         Build the native library and debug APK'
 	@echo '  make check         Check and test Flutter and native code'
 	@echo '  make app-check     Check Dart formatting, analyze and run widget tests'
@@ -47,6 +48,9 @@ run: deps
 
 apk: deps
 	cd app && "$(FLUTTER)" build apk --debug --no-pub --dart-define=API_BASE_URL="$(API_BASE_URL)"
+
+release: deps
+	cd app && "$(FLUTTER)" build apk --release --no-pub --dart-define=API_BASE_URL="$(API_BASE_URL)"
 
 build: native-build apk
 

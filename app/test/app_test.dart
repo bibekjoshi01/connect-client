@@ -240,23 +240,11 @@ void main() {
       await tester.pumpAndSettle();
     }
     await tapVisible(tester, find.text('Notifications & sounds'));
-    await tapVisible(
-      tester,
-      find.widgetWithText(SwitchListTile, 'Call notifications'),
-    );
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await menu(tester, 'open-settings');
-    await tapVisible(tester, find.text('Notifications & sounds'));
+    expect(find.text('Ringtone & vibration'), findsOneWidget);
+    expect(find.byType(SwitchListTile), findsNothing);
     expect(
-      tester
-          .widget<SwitchListTile>(
-            find.widgetWithText(SwitchListTile, 'Call notifications'),
-          )
-          .value,
-      isFalse,
+      find.textContaining('Incoming push is not configured'),
+      findsOneWidget,
     );
     await tester.pageBack();
     await tester.pumpAndSettle();
