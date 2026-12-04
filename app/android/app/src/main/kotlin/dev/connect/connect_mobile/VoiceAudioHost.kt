@@ -124,7 +124,9 @@ class VoiceAudioHost(
             return
         }
         if (call.method == "permission") {
-            if (!foreground && session == null) {
+            if (
+                !foreground && session == null && system.currentId()?.let(system::hasCall) != true
+            ) {
                 result.success(false)
                 return
             }

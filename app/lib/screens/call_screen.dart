@@ -25,7 +25,9 @@ class CallScreen extends StatelessWidget {
         CallPhase.inviting => 'Contacting…',
         CallPhase.ringing => incoming ? 'Incoming call' : 'Calling…',
         CallPhase.accepted || CallPhase.connected =>
-          voice.status == VoiceStatus.active
+          voice.status == VoiceStatus.reconnecting || calls.recovering
+              ? 'Reconnecting…'
+              : voice.status == VoiceStatus.active
               ? 'Connected · ${formatCallDuration(voice.elapsed)}'
               : 'Connecting audio…',
         _ => _endText(call?.reason),

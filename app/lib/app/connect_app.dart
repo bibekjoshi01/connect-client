@@ -41,6 +41,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   late final VoiceController _voice;
   late final CallPlatform _platform;
   bool _callRouteVisible = false;
+  bool _inForeground = true;
   final _navigator = GlobalKey<NavigatorState>();
   ThemeMode _themeMode = ThemeMode.light;
   Timer? _validation;
@@ -96,6 +97,11 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
 
   void _callsChanged() {
     if (!mounted) return;
+    if (!_inForeground &&
+        (_calls.call == null || _calls.call!.ended) &&
+        _calls.status != SignalingStatus.offline) {
+      _calls.setForeground(false);
+    }
     _platform.update();
     if (_calls.call != null && !_callRouteVisible) {
       _callRouteVisible = true;
@@ -149,6 +155,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   }
 
   void _hostForeground(bool value) {
+    _inForeground = value;
     _platform.setForeground(value);
     final call = _calls.call;
     if (value || call == null || call.ended) _calls.setForeground(value);

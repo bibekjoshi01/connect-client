@@ -150,19 +150,24 @@ void main() {
       final callee = AccountSession.fromJson(
         fixture['Callee'] as Map<String, dynamic>,
       );
+      late SignalConnection callerSignal;
       final a = CallController(
-        connect: SignalingTransport(baseUrl: origin).connect,
+        connect: (token) async =>
+            callerSignal = await SignalingTransport(baseUrl: origin)
+                .connect(token),
       );
       final b = CallController(
         connect: SignalingTransport(baseUrl: origin).connect,
       );
       final audioA = FakeAudioDevice(generate: true, payload: 0xce);
       final audioB = FakeAudioDevice(generate: true, payload: 0x4e);
+      late MediaConnection callerMedia;
       final voiceA = VoiceController(
         calls: a,
         audio: audioA,
         session: () => caller,
-        connect: MediaTransport(origin).connect,
+        connect: (token, id) async =>
+            callerMedia = await MediaTransport(origin).connect(token, id),
       );
       final voiceB = VoiceController(
         calls: b,
@@ -209,6 +214,32 @@ void main() {
       );
       expect(voiceA.muted, isTrue);
       await voiceB.toggleSpeaker();
+      expect(voiceB.speaker, isTrue);
+      final originalId = a.call!.id;
+      var starts = audioA.starts;
+      await callerMedia.close();
+      await waitFor(
+        () =>
+            audioA.starts > starts &&
+            voiceA.status == VoiceStatus.active &&
+            voiceB.status == VoiceStatus.active,
+        'media reconnection',
+      );
+      expect(a.call!.id, originalId);
+      expect(voiceA.muted, isTrue);
+      expect(voiceB.speaker, isTrue);
+      starts = audioA.starts;
+      await callerSignal.close();
+      await waitFor(
+        () =>
+            audioA.starts > starts &&
+            !a.recovering &&
+            voiceA.status == VoiceStatus.active &&
+            voiceB.status == VoiceStatus.active,
+        'signaling and media reconnection',
+      );
+      expect(a.call!.id, originalId);
+      expect(voiceA.muted, isTrue);
       expect(voiceB.speaker, isTrue);
       a.end();
       await waitFor(

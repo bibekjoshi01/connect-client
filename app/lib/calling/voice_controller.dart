@@ -10,7 +10,7 @@ import 'call_controller.dart';
 import 'media_transport.dart';
 import 'signaling_models.dart';
 
-enum VoiceStatus { idle, starting, waiting, active, failed }
+enum VoiceStatus { idle, starting, waiting, active, reconnecting, failed }
 
 /// Bounded transport orchestration only; codec/RTP/jitter/playout live in C++.
 class VoiceController extends ChangeNotifier {
@@ -20,6 +20,7 @@ class VoiceController extends ChangeNotifier {
     required this.connect,
     required this.session,
     this.setupTimeout = const Duration(seconds: 12),
+    this.resumeTimeout = const Duration(seconds: 8),
   }) {
     calls.addListener(_changed);
   }
@@ -27,7 +28,7 @@ class VoiceController extends ChangeNotifier {
   final AudioDevice audio;
   final MediaConnector connect;
   final AccountSession? Function() session;
-  final Duration setupTimeout;
+  final Duration setupTimeout, resumeTimeout;
   VoiceStatus status = VoiceStatus.idle;
   String? message;
   bool _localMuted = false, systemMuted = false;
@@ -35,6 +36,11 @@ class VoiceController extends ChangeNotifier {
   bool speaker = false, controlsBusy = false;
   final _duration = Stopwatch();
   Duration get elapsed => _duration.elapsed;
+  bool _everActive = false, _resuming = false;
+  bool _resumeMute = false, _resumeSpeaker = false;
+  String? _durationCall;
+  int _resumeAttempts = 0;
+  Timer? _resumeDeadline, _retry;
   String? _id;
   String? _consentId, _outgoingConsent, _consentToken;
   int _epoch = 0;
@@ -141,11 +147,25 @@ class VoiceController extends ChangeNotifier {
         current == null ||
         (call.phase != CallPhase.accepted &&
             call.phase != CallPhase.connected)) {
-      if (_id != null) _stop();
+      _clearResume();
+      _everActive = false;
+      if (_id != null || status == VoiceStatus.reconnecting) _stop();
       return;
     }
     if (_consentId != call.id || _consentToken != current.token) {
       calls.abortAudio('This call was not accepted on this device.');
+      return;
+    }
+    if (calls.recovering) {
+      if (_everActive) {
+        _beginRecovery();
+      } else {
+        _fail('network');
+      }
+      return;
+    }
+    if (_resuming && _id == null) {
+      _retryMedia();
       return;
     }
     if (_id == call.id) {
@@ -155,7 +175,11 @@ class VoiceController extends ChangeNotifier {
     _stop();
     _id = call.id;
     final epoch = _epoch;
-    _duration.reset();
+    if (_durationCall != call.id) {
+      _durationCall = call.id;
+      _duration.reset();
+      _everActive = false;
+    }
     status = VoiceStatus.starting;
     message = null;
     _localMuted = systemMuted = speaker = false;
@@ -169,6 +193,7 @@ class VoiceController extends ChangeNotifier {
   bool _current(int epoch) =>
       !_disposed && !_closing && _epoch == epoch && _id != null;
   Future<void> _start(String id, String token, int epoch) async {
+    var captureReady = false;
     try {
       final allowed = await _allowMicrophone();
       if (!_current(epoch)) return;
@@ -214,13 +239,23 @@ class VoiceController extends ChangeNotifier {
         await _quiet(() => audio.stop(id));
         return;
       }
+      captureReady = true;
+      if (_resuming) {
+        _localMuted = _resumeMute;
+        if (_resumeMute) await audio.mute(id, true);
+        if (_resumeSpeaker) speaker = await audio.speaker(id, true);
+      }
+      if (!_current(epoch)) {
+        await _quiet(() => audio.stop(id));
+        return;
+      }
       final connection = await connect(token, id);
       if (!_current(epoch)) {
         await _quiet(connection.close);
         return;
       }
       _connection = connection;
-      status = VoiceStatus.waiting;
+      status = _resuming ? VoiceStatus.reconnecting : VoiceStatus.waiting;
       _emit();
       _mediaEvents = connection.events.listen(
         (event) {
@@ -236,7 +271,7 @@ class VoiceController extends ChangeNotifier {
               if (_current(epoch) &&
                   DateTime.now().difference(_lastPacket!) >
                       const Duration(seconds: 5)) {
-                _fail('network');
+                _mediaLost();
               } else if (status == VoiceStatus.active) {
                 _emit();
               }
@@ -261,7 +296,14 @@ class VoiceController extends ChangeNotifier {
         },
       );
     } catch (_) {
-      if (_current(epoch)) _fail('audio');
+      if (_current(epoch)) {
+        if (_resuming && captureReady) {
+          _stop();
+          _retryMedia();
+        } else {
+          _fail('audio');
+        }
+      }
     }
   }
 
@@ -273,7 +315,7 @@ class VoiceController extends ChangeNotifier {
         await _connection!.send(_out.removeFirst());
       }
     } catch (_) {
-      if (_current(epoch)) _fail('network');
+      if (_current(epoch)) _mediaLost();
     } finally {
       if (epoch == _epoch) _sending = false;
     }
@@ -303,13 +345,18 @@ class VoiceController extends ChangeNotifier {
   void _refresh() {
     if (_id == null || _closing) return;
     final active =
-        _ready && _received && calls.call?.phase == CallPhase.connected;
+        _ready &&
+        _received &&
+        !calls.recovering &&
+        calls.call?.phase == CallPhase.connected;
     final next = active
         ? VoiceStatus.active
         : status == VoiceStatus.starting
         ? VoiceStatus.starting
         : VoiceStatus.waiting;
     if (active) {
+      _everActive = true;
+      _clearResume();
       if (!_duration.isRunning) _duration.start();
       _setup?.cancel();
       _setup = null;
@@ -399,8 +446,69 @@ class VoiceController extends ChangeNotifier {
     status = VoiceStatus.waiting;
     _emit();
     _closeWait = Timer(const Duration(milliseconds: 500), () {
-      if (!_disposed && _epoch == epoch && _id == id) _fail('network');
+      if (!_disposed && _epoch == epoch && _id == id) {
+        if (_everActive && calls.call?.phase == CallPhase.connected) {
+          if (_resuming) {
+            _stop();
+            _retryMedia();
+          } else {
+            _beginRecovery();
+          }
+        } else {
+          _fail('network');
+        }
+      }
     });
+  }
+
+  void _clearResume() {
+    _resuming = false;
+    _resumeDeadline?.cancel();
+    _resumeDeadline = null;
+    _retry?.cancel();
+    _retry = null;
+  }
+
+  void _beginRecovery() {
+    if (_disposed || _resuming) return;
+    _resuming = true;
+    _resumeAttempts = 0;
+    _resumeMute = _localMuted;
+    _resumeSpeaker = speaker;
+    _resumeDeadline = Timer(resumeTimeout, () => _fail('network'));
+    _stop();
+    status = VoiceStatus.reconnecting;
+    _emit();
+    _retryMedia();
+  }
+
+  void _retryMedia() {
+    if (_disposed || !_resuming || _id != null || _retry != null) return;
+    status = VoiceStatus.reconnecting;
+    if (calls.recovering || calls.status != SignalingStatus.ready) {
+      _emit();
+      return;
+    }
+    if (_resumeAttempts >= 3) {
+      _fail('network');
+      return;
+    }
+    _retry = Timer(Duration(milliseconds: 300 * ++_resumeAttempts), () {
+      _retry = null;
+      final call = calls.call, current = session();
+      if (!_resuming ||
+          _disposed ||
+          current == null ||
+          call?.id != _consentId ||
+          current.token != _consentToken) {
+        return;
+      }
+      if (calls.recovering || calls.status != SignalingStatus.ready) return;
+      _id = call!.id;
+      final epoch = _epoch;
+      unawaited(_start(call.id!, current.token, epoch));
+    });
+    _emit();
   }
 
   void _stop() {
@@ -427,11 +535,14 @@ class VoiceController extends ChangeNotifier {
     _in.clear();
     _ready = _received = _sending = _playing = false;
     _localMuted = systemMuted = speaker = controlsBusy = false;
-    if (status != VoiceStatus.failed) status = VoiceStatus.idle;
+    if (status != VoiceStatus.failed) {
+      status = _resuming ? VoiceStatus.reconnecting : VoiceStatus.idle;
+    }
     _emit();
   }
 
   void _fail(String code) {
+    _clearResume();
     _stop();
     message = switch (code) {
       'permission' => 'Microphone permission is required for voice calls.',
@@ -458,6 +569,7 @@ class VoiceController extends ChangeNotifier {
     _disposed = true;
     _consentId = _outgoingConsent = _consentToken = null;
     calls.removeListener(_changed);
+    _clearResume();
     _stop();
     audio.dispose();
     super.dispose();

@@ -21,6 +21,7 @@ class VoiceFixture {
   late final VoiceController voice;
   VoiceFixture({
     Duration? timeout,
+    Duration? recoveryTimeout,
     Future<MediaConnection> Function()? connect,
   }) {
     calls = CallController(connect: (_) async => socket);
@@ -30,6 +31,7 @@ class VoiceFixture {
       session: () => testSession(),
       connect: (_, _) async => connect == null ? media : await connect(),
       setupTimeout: timeout ?? const Duration(seconds: 12),
+      resumeTimeout: recoveryTimeout ?? const Duration(seconds: 8),
     );
     addTearDown(() {
       voice.dispose();
@@ -147,6 +149,34 @@ void main() {
     expect(f.socket.commands.last['type'], 'reject');
     expect(f.audio.starts, 0);
   });
+  test('established media resumes with the same consent and preserves mute/speaker', () async {
+    final restored = FakeMediaConnection();
+    var connections = 0;
+    late final VoiceFixture f;
+    f = VoiceFixture(
+      connect: () async => ++connections == 1 ? f.media : restored,
+    );
+    await f.ready();
+    await f.connected();
+    await f.voice.toggleMute();
+    await f.voice.toggleSpeaker();
+    f.media.source.addError(const SignalingFailure('network'));
+    await tick();
+    expect(f.audio.current, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(f.voice.status, VoiceStatus.reconnecting);
+    expect(f.audio.starts, 2);
+    expect(f.audio.muted, isTrue);
+    expect(f.audio.speakerOn, isTrue);
+    restored.source.add(const MediaEvent.ready());
+    restored.source.add(MediaEvent.packet(voicePacket(0, ssrc: 42)));
+    await tick();
+    expect(f.voice.status, VoiceStatus.active);
+    expect(f.voice.muted, isTrue);
+    expect(f.voice.speaker, isTrue);
+    expect(f.socket.commands.map((e) => e['type']).toList(), ['accept']);
+  });
+
   test(
     'outbound and inbound queues drop stale frames instead of growing',
     () async {
@@ -201,13 +231,15 @@ void main() {
     },
   );
   test(
-    'media failure closes signaling so the remote call cannot remain orphaned',
+    'unrecoverable media outage closes signaling after bounded recovery',
     () async {
-      final f = VoiceFixture();
+      final f = VoiceFixture(
+        recoveryTimeout: const Duration(milliseconds: 100),
+      );
       await f.ready();
       await f.connected();
       f.media.source.addError(const SignalingFailure('unavailable'));
-      await Future<void>.delayed(const Duration(milliseconds: 550));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(f.voice.status, VoiceStatus.failed);
       expect(f.calls.call!.ended, isTrue);
       expect(f.socket.closed, isTrue);

@@ -14,14 +14,19 @@ class CallController extends ChangeNotifier {
     required this.connect,
     this.onSessionCheck,
     this.commandTimeout = const Duration(seconds: 10),
+    this.resumeTimeout = const Duration(seconds: 8),
+    this.retryDelay = const Duration(milliseconds: 300),
   });
   final SignalConnector connect;
   final VoidCallback? onSessionCheck;
-  final Duration commandTimeout;
+  final Duration commandTimeout, resumeTimeout, retryDelay;
   AccountSession? _session;
   SignalConnection? _connection;
   StreamSubscription<SignalEvent>? _subscription;
-  Timer? _deadline;
+  Timer? _deadline, _retry, _resumeDeadline;
+  bool _restoring = false;
+  int _resumeAttempts = 0;
+  bool get recovering => _restoring;
   String? _pendingId;
   String? _pendingType;
   String? _pendingCallId;
@@ -51,6 +56,7 @@ class CallController extends ChangeNotifier {
       return;
     }
     _session = session;
+    _cancelResume();
     _resetTransport();
     _call = null;
     _message = null;
@@ -79,6 +85,7 @@ class CallController extends ChangeNotifier {
       setSession(null);
       return;
     }
+    _retry?.cancel();
     final epoch = ++_epoch;
     final token = _session!.token;
     _status = SignalingStatus.connecting;
@@ -95,24 +102,25 @@ class CallController extends ChangeNotifier {
         return;
       }
       _connection = connection;
-      _deadline = Timer(commandTimeout, () => _lost('timeout'));
+      _deadline = Timer(commandTimeout, () => _transportLost('timeout'));
       _subscription = connection.events.listen(
         (event) {
           if (!_disposed && epoch == _epoch) _event(event);
         },
         onError: (Object _) {
-          if (!_disposed && epoch == _epoch) _lost('disconnected');
+          if (!_disposed && epoch == _epoch) _transportLost('disconnected');
         },
         onDone: () {
-          if (!_disposed && epoch == _epoch) _lost('disconnected');
+          if (!_disposed && epoch == _epoch) _transportLost('disconnected');
         },
       );
     } catch (error) {
       if (_disposed || epoch != _epoch) return;
-      _lost(
-        'unavailable',
-        checkSession: error is SignalingFailure && error.code == 'unauthorized',
-      );
+      if (error is SignalingFailure && error.code == 'unauthorized') {
+        _lost('unavailable');
+      } else {
+        _transportLost('unavailable');
+      }
     }
   }
 
@@ -124,6 +132,12 @@ class CallController extends ChangeNotifier {
       }
       _deadline?.cancel();
       _status = SignalingStatus.ready;
+      if (_restoring) {
+        _deadline = Timer(
+          const Duration(seconds: 2),
+          () => _transportLost('timeout'),
+        );
+      }
       _emit();
       return;
     }
@@ -195,6 +209,7 @@ class CallController extends ChangeNotifier {
       }
     }
     _call = value;
+    if (_restoring) _cancelResume();
     _message = null;
     if (value.ended) _clearPending();
     _emit();
@@ -236,6 +251,10 @@ class CallController extends ChangeNotifier {
   void end() {
     final current = _call;
     if (current == null || current.ended) return;
+    if (_restoring) {
+      _lost('hangup', checkSession: false);
+      return;
+    }
     if (current.phase == CallPhase.inviting) {
       // An invite may have succeeded before its reply. Closing the socket ends
       // any such server call; never retry or invent an unconfirmed call ID.
@@ -328,7 +347,46 @@ class CallController extends ChangeNotifier {
     }
   }
 
+  void _cancelResume() {
+    _restoring = false;
+    _retry?.cancel();
+    _retry = null;
+    _resumeDeadline?.cancel();
+    _resumeDeadline = null;
+    _deadline?.cancel();
+  }
+
+  void _transportLost(String reason) {
+    final resumable =
+        !_disposed &&
+        _foreground &&
+        !busy &&
+        _session?.expiresAt.isAfter(DateTime.now()) == true &&
+        _call?.phase == CallPhase.connected;
+    if (!_restoring && !resumable) {
+      _lost(reason);
+      return;
+    }
+    if (!_restoring) {
+      _restoring = true;
+      _resumeAttempts = 0;
+      _resumeDeadline = Timer(resumeTimeout, () => _lost('disconnected'));
+    }
+    _resetTransport();
+    if (_resumeAttempts >= 3) {
+      _lost('disconnected');
+      return;
+    }
+    _resumeAttempts++;
+    _message = 'Reconnecting call…';
+    _retry?.cancel();
+    _retry = Timer(retryDelay * _resumeAttempts, reconnect);
+    _emit();
+    onSessionCheck?.call();
+  }
+
   void _lost(String reason, {bool checkSession = true}) {
+    _cancelResume();
     _resetTransport();
     if (_call != null && !_call!.ended) _call = _call!.end(reason);
     _message = reason == 'cancelled'
@@ -343,6 +401,7 @@ class CallController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelResume();
     _resetTransport();
     _session = null;
     _call = null;
@@ -362,7 +421,7 @@ String _requestId() {
 String _errorText(String error) => switch (error) {
   'busy' => 'That person is already in a call.',
   'unavailable' =>
-    'That person is unavailable. Both apps must be open and connected.',
+    'That person is unavailable. Check their connection and try again.',
   'rate_limited' => 'Too many call attempts. Please wait a minute.',
   'conflict' => 'The call has changed. Check its current state.',
   'not_found' => 'This call is no longer available.',

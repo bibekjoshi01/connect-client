@@ -33,6 +33,87 @@ void ack(FakeSignalConnection socket) => socket.event(
 );
 
 void main() {
+  test(
+    'established signaling recovers only from a newer authenticated snapshot',
+    () async {
+      final sockets = <FakeSignalConnection>[];
+      final calls = CallController(
+        connect: (_) async {
+          final socket = FakeSignalConnection();
+          sockets.add(socket);
+          return socket;
+        },
+        retryDelay: const Duration(milliseconds: 10),
+      );
+      calls.setSession(testSession());
+      await tick();
+      sockets[0].event(const SignalEvent(type: 'ready'));
+      sockets[0].event(SignalEvent(type: 'call', call: callSnapshot()));
+      sockets[0].event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(phase: CallPhase.connected, version: 2),
+        ),
+      );
+      await sockets[0].stream.close();
+      await tick();
+      expect(calls.recovering, isTrue);
+      expect(calls.call?.ended, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      sockets[1].event(const SignalEvent(type: 'ready'));
+      expect(calls.recovering, isTrue);
+      sockets[1].event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(phase: CallPhase.connected, version: 3),
+        ),
+      );
+      expect(calls.recovering, isFalse);
+      expect(calls.call?.id, signalCallId);
+      expect(sockets.expand((s) => s.commands), isEmpty);
+      calls.dispose();
+      await tick();
+    },
+  );
+
+  test('recovery ends on deadline, logout, or local hangup and never retries commands', () async {
+    for (final stop in ['deadline', 'logout', 'hangup']) {
+      final sockets = <FakeSignalConnection>[];
+      final calls = CallController(
+        connect: (_) async {
+          final socket = FakeSignalConnection();
+          sockets.add(socket);
+          return socket;
+        },
+        resumeTimeout: const Duration(milliseconds: 100),
+        retryDelay: const Duration(milliseconds: 10),
+      );
+      calls.setSession(testSession());
+      await tick();
+      sockets[0].event(const SignalEvent(type: 'ready'));
+      sockets[0].event(SignalEvent(type: 'call', call: callSnapshot()));
+      sockets[0].event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(phase: CallPhase.connected, version: 2),
+        ),
+      );
+      await sockets[0].stream.close();
+      await tick();
+      if (stop == 'logout') {
+        calls.setSession(null);
+      } else if (stop == 'hangup') {
+        calls.end();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(calls.recovering, isFalse);
+      expect(calls.call == null || calls.call!.ended, isTrue);
+      expect(sockets.expand((s) => s.commands), isEmpty);
+      calls.dispose();
+      await tick();
+    }
+  });
+
   test('invite/accept/hangup use only authoritative server state', () async {
     final (calls, socket) = await ready();
     calls.invite(peerCidn);

@@ -119,7 +119,7 @@ buffering and loss concealment interfaces with independent host tests.
 
 `app/lib/calling` owns native Dart WebSocket transport, typed snapshots and a
 session-bound controller; `CallScreen` replaces the old sample controls. This uses
-the canonical [signaling v1 contract](https://github.com/bibekjoshi01/connect-server/blob/82fa9d0a53500cac520e409b139a87c1a8d74c82/contracts/signaling/v1.md).
+the canonical [signaling v1 contract](https://github.com/bibekjoshi01/connect-server/blob/88db0ea/contracts/signaling/v1.md).
 The backend and Nginx WebSocket location must be deployed before phone testing;
 the public origin alone does not establish that signaling is deployed.
 
@@ -153,7 +153,7 @@ This checks protocol interoperability, not PostgreSQL auth, Nginx or acoustic ph
 
 ## Native voice
 
-Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/8553754/contracts/signaling/media-v1.md).
+Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/88db0ea/contracts/signaling/media-v1.md).
 Update the server and Nginx media WebSocket route before testing the current APK.
 It is a trusted WSS relay, not P2P or end-to-end encryption. TURN and Redis are not used. Incoming push adds backend migration 2 and Firebase settings; see the server deployment guide. TCP can increase latency on poor
 networks; do not describe this initial transport as loss-independent UDP media.
@@ -175,8 +175,12 @@ call. No audio is recorded to files, logs or the database.
 
 `VoiceController` bounds setup, send/receive queues and incoming-media silence.
 Media EOF stops capture immediately and waits at most 500 ms for an authoritative
-signaling end snapshot, since the two TCP streams can close in either order. A
-real failure closes signaling too, preventing orphan calls or automatic retries.
+signaling end snapshot, since the two TCP streams can close in either order. An established call can then use a bounded eight-second recovery window. Fresh
+signaling must confirm the same reserved call, and fresh RTP must be native-accepted
+before Connected returns. Audio resources stop during interruption; local consent,
+ID and mute/speaker choices are preserved only within this process/session. Three
+backoff attempts are allowed, with no invite/accept/hang-up retries. Timeout,
+auth change or user hang-up cancels recovery; no process-death auto-answer exists.
 
 The optional Go/Dart interop now also sends synthetic encoded voice both ways,
 checks mute silence and media cleanup. This exercises actual transports with a
@@ -218,3 +222,8 @@ References reviewed for architecture (no upstream calling code copied):
 [Baresip audio pipeline](https://github.com/baresip/baresip/blob/main/src/audio.c),
 [Linphone Android lifecycle](https://github.com/BelledonneCommunications/linphone-android),
 [FCM Android delivery](https://firebase.google.com/docs/cloud-messaging/android/receive).
+
+Real Go/Dart interoperability tests also interrupt both media and signaling sockets,
+verify that the call ID and mute/speaker choices survive, require fresh incoming
+media before Connected, then check normal hang-up. These tests do not simulate
+radio handover, actual phone hardware or FCM delivery; verify those on two devices.

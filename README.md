@@ -12,7 +12,7 @@ After login, the app opens to Keypad, with Home and Keypad bottom tabs. Home sho
 your username and CIDN; account settings are available from the top-right button.
 Call signaling supports inviting, accepting/rejecting, cancelling and ending calls.
 Voice uses native Android I/O and our C++ G.711/RTP/jitter/PLC pipeline through a
-trusted TLS relay. Android Telecom and a foreground call service keep an accepted
+trusted TLS relay. Brief established-call interruptions have bounded reconnection. Android Telecom and a foreground call service keep an accepted
 call running with the screen locked. Incoming calls use Android call notifications
 and optional Firebase push; notification permission and deployment configuration
 are required. Grant microphone permission when calling/accepting.
