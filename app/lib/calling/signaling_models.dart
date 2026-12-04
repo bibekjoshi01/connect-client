@@ -1,0 +1,168 @@
+import '../auth/auth_models.dart';
+
+enum CallPhase { inviting, ringing, accepted, ended }
+
+enum SignalingStatus { offline, connecting, ready }
+
+bool validSignalId(Object? value) =>
+    value is String &&
+    RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$').hasMatch(value) &&
+    value != '00000000-0000-0000-0000-000000000000';
+
+const signalingErrors = {
+  'invalid_request',
+  'unavailable',
+  'busy',
+  'conflict',
+  'not_found',
+  'rate_limited',
+};
+const callEndReasons = {
+  'rejected',
+  'cancelled',
+  'hangup',
+  'no_answer',
+  'setup_timeout',
+  'disconnected',
+  'server_shutdown',
+};
+
+class CallSnapshot {
+  const CallSnapshot({
+    this.id,
+    required this.version,
+    required this.phase,
+    required this.incoming,
+    required this.peerCidn,
+    required this.peerUsername,
+    this.deadline,
+    this.reason,
+  });
+  final String? id;
+  final int version;
+  final CallPhase phase;
+  final bool incoming;
+  final String peerCidn;
+  final String peerUsername;
+  final DateTime? deadline;
+  final String? reason;
+
+  bool get ended => phase == CallPhase.ended;
+  CallSnapshot end(String why) => CallSnapshot(
+    id: id,
+    version: version,
+    phase: CallPhase.ended,
+    incoming: incoming,
+    peerCidn: peerCidn,
+    peerUsername: peerUsername,
+    reason: why,
+  );
+
+  factory CallSnapshot.fromJson(Map<String, dynamic> value) {
+    final ended = value['state'] == 'ended';
+    _keys(value, {
+      'id',
+      'version',
+      'state',
+      'direction',
+      'peer',
+      'deadline_at',
+      if (ended) 'reason',
+    });
+    final peer = value['peer'] as Map<String, dynamic>;
+    _keys(peer, {'cidn', 'username'});
+    final phase = switch (value['state']) {
+      'ringing' => CallPhase.ringing,
+      'accepted' => CallPhase.accepted,
+      'ended' => CallPhase.ended,
+      _ => throw const FormatException('Invalid call state'),
+    };
+    final direction = value['direction'];
+    final version = value['version'];
+    if (!validSignalId(value['id']) ||
+        version is! int ||
+        version < 1 ||
+        !{'incoming', 'outgoing'}.contains(direction) ||
+        cidnError(peer['cidn'] as String?) != null ||
+        usernameError(peer['username'] as String?) != null ||
+        (ended && !callEndReasons.contains(value['reason']))) {
+      throw const FormatException('Invalid call');
+    }
+    final deadlineText = value['deadline_at'] as String;
+    if (!RegExp(r'(Z|[+-]\d{2}:\d{2})$').hasMatch(deadlineText)) {
+      throw const FormatException('Call deadline needs a time zone');
+    }
+    return CallSnapshot(
+      id: value['id'] as String,
+      version: version,
+      phase: phase,
+      incoming: direction == 'incoming',
+      peerCidn: peer['cidn'] as String,
+      peerUsername: peer['username'] as String,
+      deadline: DateTime.parse(deadlineText).toUtc(),
+      reason: value['reason'] as String?,
+    );
+  }
+}
+
+class SignalEvent {
+  const SignalEvent({
+    required this.type,
+    this.requestId,
+    this.callId,
+    this.error,
+    this.call,
+  });
+  final String type;
+  final String? requestId;
+  final String? callId;
+  final String? error;
+  final CallSnapshot? call;
+
+  factory SignalEvent.fromJson(Map<String, dynamic> value) {
+    final type = value['type'];
+    switch (type) {
+      case 'ready':
+        _keys(value, {'type'});
+      case 'call':
+        _keys(value, {'type', 'call'});
+        return SignalEvent(
+          type: 'call',
+          call: CallSnapshot.fromJson(value['call'] as Map<String, dynamic>),
+        );
+      case 'ack':
+        _keys(value, {'type', 'request_id', 'call_id'});
+        if (!validSignalId(value['request_id']) ||
+            !validSignalId(value['call_id'])) {
+          throw const FormatException('Invalid acknowledgement');
+        }
+      case 'error':
+        _keys(value, {'type', 'request_id', 'error'});
+        if (!validSignalId(value['request_id']) ||
+            !signalingErrors.contains(value['error'])) {
+          throw const FormatException('Invalid signaling error');
+        }
+      default:
+        throw const FormatException('Invalid signaling event');
+    }
+    return SignalEvent(
+      type: type as String,
+      requestId: value['request_id'] as String?,
+      callId: value['call_id'] as String?,
+      error: value['error'] as String?,
+    );
+  }
+}
+
+void _keys(Map<String, dynamic> value, Set<String> expected) {
+  if (value.length != expected.length || !expected.containsAll(value.keys)) {
+    throw const FormatException('Invalid signaling fields');
+  }
+}
+
+class SignalingFailure implements Exception {
+  const SignalingFailure(this.code);
+  final String code;
+  @override
+  String toString() => 'SignalingFailure($code)';
+}
