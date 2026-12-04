@@ -175,6 +175,7 @@ void main() {
     );
     expect(calls.call!.incoming, isTrue);
     expect(calls.call!.ended, isFalse);
+    expect(calls.message, isNull);
     expect(calls.busy, isFalse);
   });
 

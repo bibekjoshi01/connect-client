@@ -278,7 +278,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       const SizedBox(height: 4),
       Text(
-        'Connect 0.1.0 · Calling preview',
+        'Connect 0.1.0',
         textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),

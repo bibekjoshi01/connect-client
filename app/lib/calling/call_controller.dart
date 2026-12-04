@@ -142,7 +142,11 @@ class CallController extends ChangeNotifier {
         _emit();
       case 'error':
         if (event.requestId != _pendingId) return;
-        _message = _errorText(event.error!);
+        final incomingWon =
+            _pendingType == 'invite' &&
+            _call?.incoming == true &&
+            _call?.ended == false;
+        _message = incomingWon ? null : _errorText(event.error!);
         if (_pendingType == 'invite' && _call?.phase == CallPhase.inviting) {
           _call = _call!.end(event.error!);
         } else if (event.error == 'not_found' && _call?.id == _pendingCallId) {
