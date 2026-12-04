@@ -146,3 +146,11 @@ and call-screen navigation/accessibility. These do not establish deployed-server
 or two-phone acceptance. Test both directions on two accounts after deployment,
 including call rejection/cancellation, busy/unavailable peers, logout, lock/sleep
 and network loss. Background receiving and native media are separate milestones.
+
+From the sibling server checkout, `make signaling-interop` runs the real Go
+signaling service with two actual Dart calling clients. Synthetic sessions are
+passed through a private temporary fixture; no production credentials or accounts
+are involved. The test verifies invite/accept/hangup, reverse-direction rejection,
+caller cancellation, unavailable peers and disconnect cleanup. Without that
+fixture, `signaling_interop_test.dart` is skipped by the ordinary Flutter suite.
+This checks protocol interoperability, not PostgreSQL auth, Nginx or phone audio.
