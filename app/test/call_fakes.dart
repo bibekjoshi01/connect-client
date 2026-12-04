@@ -48,3 +48,57 @@ CallSnapshot callSnapshot({
 CallController offlineCalls() => CallController(
   connect: (_) async => throw const SignalingFailure('unavailable'),
 );
+
+int _autoCallSequence = 0;
+
+/// Explicit UI fixture, never used by the production app or live calling tests.
+CallController responsiveCalls() => CallController(
+  connect: (_) async {
+    final socket = FakeSignalConnection();
+    CallSnapshot? current;
+    scheduleMicrotask(() => socket.event(const SignalEvent(type: 'ready')));
+    socket.onSend = (command) {
+      scheduleMicrotask(() {
+        if (socket.closed) return;
+        if (command['type'] == 'invite') {
+          current = CallSnapshot(
+            id: 'aaaaaaaa-aaaa-4aaa-8aaa-${(++_autoCallSequence).toString().padLeft(12, '0')}',
+            version: 1,
+            phase: CallPhase.ringing,
+            incoming: false,
+            peerCidn: command['to_cidn']!,
+            peerUsername: 'bob',
+            deadline: DateTime.now().add(const Duration(seconds: 30)),
+          );
+        } else {
+          final previous = current!;
+          current = CallSnapshot(
+            id: previous.id,
+            version: previous.version + 1,
+            phase: command['type'] == 'accept'
+                ? CallPhase.accepted
+                : CallPhase.ended,
+            incoming: previous.incoming,
+            peerCidn: previous.peerCidn,
+            peerUsername: previous.peerUsername,
+            reason: switch (command['type']) {
+              'cancel' => 'cancelled',
+              'reject' => 'rejected',
+              'hangup' => 'hangup',
+              _ => null,
+            },
+          );
+        }
+        socket.event(SignalEvent(type: 'call', call: current));
+        socket.event(
+          SignalEvent(
+            type: 'ack',
+            requestId: command['request_id'],
+            callId: current!.id,
+          ),
+        );
+      });
+    };
+    return socket;
+  },
+);

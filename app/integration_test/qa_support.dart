@@ -7,6 +7,8 @@ import 'package:connect_mobile/auth/auth_api.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/auth/auth_models.dart';
 import 'package:connect_mobile/auth/session_store.dart';
+import 'package:connect_mobile/calling/call_controller.dart';
+import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -126,7 +128,14 @@ Future<AuthController> qaBoot(
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump();
   final auth = AuthController(api: api ?? AuthApi(), store: store, now: now);
-  await tester.pumpWidget(ConnectApp(auth: auth));
+  await tester.pumpWidget(
+    ConnectApp(
+      auth: auth,
+      calls: CallController(
+        connect: (_) async => throw const SignalingFailure('unavailable'),
+      ),
+    ),
+  );
   await qaSettle(tester);
   return auth;
 }

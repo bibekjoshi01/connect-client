@@ -2,8 +2,8 @@ import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 
 import 'auth_fakes.dart';
+import 'call_fakes.dart';
 
-import 'package:connect_mobile/screens/call_preview_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +15,7 @@ ConnectApp testApp(WidgetTester tester) {
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  return ConnectApp(auth: auth);
+  return ConnectApp(auth: auth, calls: responsiveCalls());
 }
 
 Future<void> tapVisible(WidgetTester tester, Finder finder) async {
@@ -26,7 +26,7 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> enterPreview(WidgetTester tester, {String name = 'alice'}) async {
+Future<void> enterAccount(WidgetTester tester, {String name = 'alice'}) async {
   await tapVisible(tester, find.byKey(const ValueKey('get-started')));
   await tester.enterText(find.byKey(const ValueKey('username-field')), name);
   await tester.enterText(
@@ -109,14 +109,14 @@ void main() {
   );
 
   testWidgets(
-    'dialer validates CIDNs, handles clipboard failures and opens preview controls',
+    'dialer validates CIDNs, handles clipboard failures and sends a real call command',
     (tester) async {
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
-      await enterPreview(tester);
+      await enterAccount(tester);
       expect(find.byType(TextField), findsNothing);
       await dial(tester, '12345');
-      await tapVisible(tester, find.byKey(const ValueKey('preview-call')));
+      await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(find.text('Enter a 10-digit CIDN.'), findsOneWidget);
       String? clipboard = 'g' * 32;
       bool fails = false;
@@ -146,22 +146,21 @@ void main() {
       fails = false;
       clipboard = '  ${sampleCallId.toUpperCase()}  ';
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
-      await tapVisible(tester, find.byKey(const ValueKey('preview-call')));
-      expect(find.text('Not connected'), findsOneWidget);
-      await tapVisible(tester, find.byKey(const ValueKey('mute-control')));
-      expect(find.text('Unmute'), findsOneWidget);
-      await tapVisible(tester, find.byKey(const ValueKey('speaker-control')));
+      await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(
-        tester
-            .widget<IconButton>(find.byKey(const ValueKey('speaker-control')))
-            .isSelected,
-        isTrue,
+        find.text('Enter another person’s valid 10-digit CIDN.'),
+        findsOneWidget,
       );
-      await tapVisible(
-        tester,
-        find.byKey(const ValueKey('close-call-preview')),
-      );
-      expect(find.text('0/10'), findsOneWidget);
+      clipboard = peerCidn;
+      await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
+      await tapVisible(tester, find.byKey(const ValueKey('start-call')));
+      expect(find.text('Calling…'), findsOneWidget);
+      expect(find.text('Voice audio is not available yet.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mute-control')), findsNothing);
+      await tapVisible(tester, find.byKey(const ValueKey('end-call')));
+      expect(find.text('Call cancelled'), findsOneWidget);
+      await tapVisible(tester, find.byKey(const ValueKey('close-call')));
+      expect(find.text('10/10'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -171,7 +170,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
-      await enterPreview(tester);
+      await enterAccount(tester);
       await dial(tester, sampleCallId);
       await dial(tester, '0');
       expect(find.text('10/10'), findsOneWidget);
@@ -205,7 +204,7 @@ void main() {
   ) async {
     await tester.pumpWidget(testApp(tester));
     await tester.pumpAndSettle();
-    await enterPreview(tester);
+    await enterAccount(tester);
     await menu(tester, 'open-settings');
     await tapVisible(tester, find.byKey(const ValueKey('appearance')));
     await tapVisible(tester, find.byKey(const ValueKey('theme-light')));
@@ -282,55 +281,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final state in PreviewCallState.values) {
-    testWidgets('call scenario ${state.name} stays presentation-only', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: CallPreviewScreen(callId: sampleCallId, initialState: state),
-        ),
-      );
-      expect(find.text('Not connected'), findsOneWidget);
-      if (state == PreviewCallState.incoming) {
-        await tapVisible(tester, find.byKey(const ValueKey('accept-call')));
-        expect(find.text('00:24 · Sample duration'), findsOneWidget);
-      }
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  for (final layout in [
-    (const Size(320, 568), 3.0),
-    (const Size(740, 360), 1.0),
-  ]) {
-    testWidgets('call states remain usable at ${layout.$1} and ${layout.$2}x', (
-      tester,
-    ) async {
-      tester.view.physicalSize = layout.$1;
-      tester.view.devicePixelRatio = 1;
-      tester.platformDispatcher.textScaleFactorTestValue = layout.$2;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      for (final state in PreviewCallState.values) {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: CallPreviewScreen(
-              key: ValueKey(state),
-              callId: sampleCallId,
-              name: 'Maya Chen',
-              initialState: state,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(find.text('Not connected'), findsOneWidget);
-      }
-    });
-  }
-
   for (final scale in [1.0, 2.0, 3.0]) {
     testWidgets('small screen supports main flows at ${scale}x text', (
       tester,
@@ -343,17 +293,15 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
-      await enterPreview(tester);
+      await enterAccount(tester);
       expect(tester.takeException(), isNull);
       await tapVisible(tester, find.byKey(const ValueKey('home-tab')));
       expect(tester.takeException(), isNull);
       await tapVisible(tester, find.byKey(const ValueKey('keypad-tab')));
-      await dial(tester, sampleCallId);
-      await tapVisible(tester, find.byKey(const ValueKey('preview-call')));
-      await tapVisible(
-        tester,
-        find.byKey(const ValueKey('close-call-preview')),
-      );
+      await dial(tester, peerCidn);
+      await tapVisible(tester, find.byKey(const ValueKey('start-call')));
+      await tapVisible(tester, find.byKey(const ValueKey('end-call')));
+      await tapVisible(tester, find.byKey(const ValueKey('close-call')));
       await menu(tester, 'open-settings');
       await tapVisible(tester, find.byKey(const ValueKey('appearance')));
       await tapVisible(tester, find.byKey(const ValueKey('theme-light')));

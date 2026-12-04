@@ -1,0 +1,224 @@
+import 'package:connect_mobile/app/connect_app.dart';
+import 'package:connect_mobile/auth/auth_controller.dart';
+import 'package:connect_mobile/calling/call_controller.dart';
+import 'package:connect_mobile/calling/signaling_models.dart';
+import 'package:connect_mobile/screens/call_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'auth_fakes.dart';
+import 'call_fakes.dart';
+
+Future<void> tap(WidgetTester tester, String key) async {
+  final finder = find.byKey(ValueKey(key));
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<(CallController, FakeSignalConnection, AuthController, FakeAuthApi)>
+boot(WidgetTester tester) async {
+  final socket = FakeSignalConnection();
+  final calls = CallController(connect: (_) async => socket);
+  final api = FakeAuthApi();
+  final auth = AuthController(
+    api: api,
+    store: MemorySessionStore()..value = testSession(),
+  );
+  await tester.pumpWidget(ConnectApp(auth: auth, calls: calls));
+  await tester.pumpAndSettle();
+  socket.event(const SignalEvent(type: 'ready'));
+  await tester.pumpAndSettle();
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  return (calls, socket, auth, api);
+}
+
+void main() {
+  testWidgets(
+    'incoming call appears over settings and waits for server accept/end',
+    (tester) async {
+      final (calls, socket, _, _) = await boot(tester);
+      await tap(tester, 'open-settings');
+      socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming call'), findsOneWidget);
+      expect(find.text('@bob'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(CallScreen), findsOneWidget);
+      await tap(tester, 'accept-call');
+      expect(socket.commands.single['type'], 'accept');
+      expect(find.text('Incoming call'), findsOneWidget);
+      expect(calls.busy, isTrue);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.accepted,
+            version: 2,
+          ),
+        ),
+      );
+      socket.event(
+        SignalEvent(
+          type: 'ack',
+          requestId: socket.commands.last['request_id'],
+          callId: signalCallId,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Call accepted'), findsOneWidget);
+      expect(find.text('Voice audio is not available yet.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mute-control')), findsNothing);
+      await tap(tester, 'end-call');
+      expect(socket.commands.last['type'], 'hangup');
+      expect(find.text('Call accepted'), findsOneWidget);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.ended,
+            version: 3,
+            reason: 'hangup',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'close-call');
+      expect(find.byType(CallScreen), findsNothing);
+      expect(calls.call, isNull);
+      expect(find.text('@alice'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'outgoing call cancellation is sent and keypad input is preserved',
+    (tester) async {
+      final (_, socket, _, _) = await boot(tester);
+      for (final digit in peerCidn.split('')) {
+        await tap(tester, 'dial-$digit');
+      }
+      await tap(tester, 'start-call');
+      expect(find.text('Contacting…'), findsOneWidget);
+      socket.event(SignalEvent(type: 'call', call: callSnapshot()));
+      socket.event(
+        SignalEvent(
+          type: 'ack',
+          requestId: socket.commands.last['request_id'],
+          callId: signalCallId,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'end-call');
+      expect(socket.commands.last['type'], 'cancel');
+      expect(find.text('Calling…'), findsOneWidget);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            phase: CallPhase.ended,
+            version: 2,
+            reason: 'cancelled',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'close-call');
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
+        peerCidn,
+      );
+    },
+  );
+
+  testWidgets(
+    'socket loss ends the UI without discarding a valid auth session',
+    (tester) async {
+      final (_, socket, auth, _) = await boot(tester);
+      socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      await tester.pumpAndSettle();
+      socket.stream.addError(const SignalingFailure('unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection lost'), findsOneWidget);
+      expect(auth.session, isNotNull);
+      await tap(tester, 'close-call');
+      expect(find.byKey(const ValueKey('reconnect-calls')), findsOneWidget);
+    },
+  );
+
+  testWidgets('revoked account clears call route and returns to auth', (
+    tester,
+  ) async {
+    final (calls, socket, auth, api) = await boot(tester);
+    socket.event(SignalEvent(type: 'call', call: callSnapshot(incoming: true)));
+    await tester.pumpAndSettle();
+    api.revoked = true;
+    await auth.validateSession();
+    await tester.pumpAndSettle();
+    expect(find.byType(CallScreen), findsNothing);
+    expect(calls.call, isNull);
+    expect(socket.closed, isTrue);
+    expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
+  });
+
+  for (final layout in [
+    (const Size(320, 568), 3.0),
+    (const Size(740, 360), 1.0),
+  ]) {
+    testWidgets('live call states fit ${layout.$1} at ${layout.$2}x text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = layout.$1;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = layout.$2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final (_, socket, _, _) = await boot(tester);
+      socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byKey(const ValueKey('accept-call')));
+      expect(tester.takeException(), isNull);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.accepted,
+            version: 2,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.ended,
+            version: 3,
+            reason: 'setup_timeout',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Call setup timed out'), findsOneWidget);
+    });
+  }
+}

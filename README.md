@@ -10,9 +10,10 @@ device revokes the previous session.
 
 After login, the app opens to Keypad, with Home and Keypad bottom tabs. Home shows
 your username and CIDN; account settings are available from the top-right button.
-Call controls and notification/sound preferences
-are still local previews.
-Real calling, audio and the native bridge are not connected. No PostgreSQL,
+Foreground call signaling supports inviting, accepting/rejecting, cancelling and
+ending calls when the updated backend is deployed. Both apps must be open.
+Voice audio, background incoming calls and the native bridge are not connected;
+notification/sound preferences remain local previews. No PostgreSQL,
 backend credentials or `.env` belongs in this app.
 
 ## Setup
@@ -106,3 +107,9 @@ ignored `.build/qa/`. With multiple devices, use `make device-qa DEVICE=DEVICE_I
 
 Read [development notes](docs/development.md) before adding integration or changing
 build configuration. [AGENTS.md](AGENTS.md) contains concise coding-agent guidance.
+
+For foreground call-control testing, first deploy the signaling backend and the
+WebSocket Nginx location in the server deployment notes. Open the app on two
+phones with different accounts, dial the other CIDN and test accept/reject, cancel
+and end. Accepted calls explicitly show that audio is not available yet. Leaving
+the app ends signaling; a disconnected call is not automatically retried.

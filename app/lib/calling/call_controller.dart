@@ -242,6 +242,11 @@ class CallController extends ChangeNotifier {
     _send(action, {'call_id': current.id!});
   }
 
+  void clearMessage() {
+    _message = null;
+    _emit();
+  }
+
   void dismiss() {
     if (_call?.ended != true) return;
     _call = null;

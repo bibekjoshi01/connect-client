@@ -191,11 +191,11 @@ class HelpScreen extends StatelessWidget {
             ),
             (
               'How do I make a call?',
-              'Enter or paste a CIDN on the dialer, then tap the call button. In this design preview, this opens sample call controls without contacting anyone.',
+              'Enter or paste a CIDN on the dialer, then tap the call button. Both apps must be open and connected. The other person can accept or reject your call.',
             ),
             (
               'Are calls connected?',
-              'The dialer and call controls are currently a preview. Only account actions communicate with the server.',
+              'Call signaling connects the two apps. Voice audio and background incoming calls are not available yet.',
             ),
             (
               'Where is my data saved?',
@@ -221,10 +221,10 @@ class HelpScreen extends StatelessWidget {
             'Use this design review to flag confusing screens, missing actions or layout issues. Nothing is sent from this app.',
           ),
           const SectionLabel('About Connect'),
-          const Text('Version 0.1.0 · Design preview'),
+          const Text('Version 0.1.0'),
           const SizedBox(height: 8),
           const SupportingText(
-            'Account services are connected. Calling and media are not connected.',
+            'Accounts and foreground call signaling are supported. Voice audio is not available yet.',
           ),
         ],
       ),

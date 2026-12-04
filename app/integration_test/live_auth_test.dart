@@ -144,7 +144,7 @@ void main() {
     for (final digit in '12345'.split('')) {
       await qaTap(tester, qaKey('dial-$digit'));
     }
-    await qaTap(tester, qaKey('preview-call'));
+    await qaTap(tester, qaKey('start-call'));
     qaCheck(
       qaKey('call-id-error').evaluate().isNotEmpty,
       'Incomplete CIDNs must be rejected',
@@ -161,33 +161,11 @@ void main() {
       tester.widget<Text>(qaKey('call-id-display')).data == cidn,
       'Tabs must retain keypad input',
     );
-    await qaTap(tester, qaKey('preview-call'));
-    qaCheck(
-      find.text('Not connected').evaluate().isNotEmpty,
-      'Calling is still a disconnected preview',
-    );
-    await qaTap(tester, qaKey('mute-control'));
-    qaCheck(
-      find.text('Unmute').evaluate().isNotEmpty,
-      'Mute preview control must toggle',
-    );
-    await qaTap(tester, qaKey('speaker-control'));
-    qaCheck(
-      tester.widget<IconButton>(qaKey('speaker-control')).isSelected == true,
-      'Speaker preview control must toggle',
-    );
-    await qaTap(tester, qaKey('end-call'));
-    qaCheck(
-      find.text('Call ended').evaluate().isNotEmpty,
-      'End preview control must work',
-    );
-    await qaTap(tester, qaKey('close-call-preview'));
-    qaCheck(
-      find.text('0/10').evaluate().isNotEmpty,
-      'Closing a call preview must clear the dialer',
-    );
+    // Auth QA deliberately has no calling connection and never calls another account.
+    await tester.longPress(qaKey('delete-call-id'));
+    await qaSettle(tester);
     debugPrint(
-      '[QA] Home/Keypad navigation, clipboard paste and preview call controls passed.',
+      '[QA] Home/Keypad navigation and native clipboard paste passed.',
     );
 
     await qaTap(tester, qaKey('open-settings'));

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_fakes.dart';
+import 'call_fakes.dart';
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
@@ -18,7 +19,7 @@ Future<void> start(
   MemorySessionStore store,
 ) async {
   final auth = AuthController(api: api, store: store);
-  await tester.pumpWidget(ConnectApp(auth: auth));
+  await tester.pumpWidget(ConnectApp(auth: auth, calls: offlineCalls()));
   await tester.pumpAndSettle();
 }
 

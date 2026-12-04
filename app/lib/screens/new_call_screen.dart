@@ -6,10 +6,10 @@ import 'package:flutter/services.dart';
 
 import '../ui/app_theme.dart';
 import '../auth/auth_models.dart';
-import 'call_preview_screen.dart';
 
 class NewCallScreen extends StatefulWidget {
-  const NewCallScreen({super.key, this.embedded = false});
+  const NewCallScreen({super.key, this.embedded = false, required this.onDial});
+  final ValueChanged<String> onDial;
   final bool embedded;
 
   @override
@@ -62,21 +62,12 @@ class _NewCallScreenState extends State<NewCallScreen> {
     }
   }
 
-  Future<void> _preview() async {
+  void _dial() {
     if (cidnError(_callId) != null) {
       setState(() => _error = 'Enter a 10-digit CIDN.');
       return;
     }
-    final close = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => CallPreviewScreen(callId: _callId)),
-    );
-    if (mounted && close == true) {
-      if (widget.embedded) {
-        _clear();
-      } else {
-        Navigator.pop(context);
-      }
-    }
+    widget.onDial(_callId);
   }
 
   @override
@@ -197,9 +188,9 @@ class _NewCallScreenState extends State<NewCallScreen> {
                       ),
                       const SizedBox(height: 14),
                       IconButton.filled(
-                        key: const ValueKey('preview-call'),
-                        tooltip: 'Preview call',
-                        onPressed: _preview,
+                        key: const ValueKey('start-call'),
+                        tooltip: 'Call',
+                        onPressed: _dial,
                         style: IconButton.styleFrom(
                           backgroundColor: AppTheme.callColor,
                           foregroundColor: Colors.white,

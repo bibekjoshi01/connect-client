@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 
 import '../models/app_preferences.dart';
+import '../calling/call_controller.dart';
+import '../calling/signaling_models.dart';
+import '../calling/signaling_transport.dart';
+import '../screens/call_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/new_call_screen.dart';
 import '../screens/profile_screen.dart';
@@ -16,16 +20,21 @@ import '../ui/app_theme.dart';
 import '../ui/components.dart';
 
 class ConnectApp extends StatefulWidget {
-  const ConnectApp({super.key, this.auth});
+  const ConnectApp({super.key, this.auth, this.calls});
 
   /// The app owns and disposes this controller, including injected instances.
   final AuthController? auth;
+
+  /// The app owns and disposes the calling controller too.
+  final CallController? calls;
   @override
   State<ConnectApp> createState() => _ConnectAppState();
 }
 
 class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   late final AuthController _auth;
+  late final CallController _calls;
+  bool _callRouteVisible = false;
   final _navigator = GlobalKey<NavigatorState>();
   ThemeMode _themeMode = ThemeMode.light;
   Timer? _validation;
@@ -39,6 +48,13 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     _auth =
         widget.auth ??
         AuthController(api: api, store: SecureSessionStore(api.origin));
+    _calls =
+        widget.calls ??
+        CallController(
+          connect: SignalingTransport(baseUrl: _auth.api.baseUrl).connect,
+          onSessionCheck: () => unawaited(_auth.validateSession()),
+        );
+    _calls.addListener(_callsChanged);
     _auth.addListener(_changed);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_auth.initialize());
@@ -49,10 +65,37 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     });
   }
 
+  void _callsChanged() {
+    if (!mounted) return;
+    if (_calls.call != null && !_callRouteVisible) {
+      _callRouteVisible = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final navigator = _navigator.currentState;
+        if (_calls.call == null || navigator == null) {
+          _callRouteVisible = false;
+          return;
+        }
+        unawaited(
+          navigator
+              .push<void>(
+                MaterialPageRoute(builder: (_) => CallScreen(calls: _calls)),
+              )
+              .then((_) {
+                _callRouteVisible = false;
+                if (mounted && _calls.call != null) _callsChanged();
+              }),
+        );
+      });
+    }
+    setState(() {});
+  }
+
   void _changed() {
     if (!mounted) return;
     final token = _auth.session?.token;
     final codes = _auth.pendingCodes != null;
+    _calls.setSession(_auth.initializing || codes ? null : _auth.session);
     final closeRoutes =
         (_lastToken != null && token != _lastToken) || (codes && !_hadCodes);
     _lastToken = token;
@@ -69,13 +112,22 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_auth.validateSession());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_auth.validateSession());
+      _calls.setForeground(true);
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _calls.setForeground(false);
+    }
   }
 
   @override
   void dispose() {
     _validation?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _calls.removeListener(_callsChanged);
+    _calls.dispose();
     _auth.removeListener(_changed);
     _auth.dispose();
     super.dispose();
@@ -111,6 +163,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     return _AppHome(
       key: ValueKey(session.profile.accountId),
       auth: _auth,
+      calls: _calls,
       username: session.profile.username,
       cidn: session.profile.cidn,
       themeMode: _themeMode,
@@ -152,6 +205,7 @@ class _AppHome extends StatefulWidget {
     required this.username,
     required this.cidn,
     required this.auth,
+    required this.calls,
     required this.themeMode,
     required this.onEditProfile,
     required this.onThemeChanged,
@@ -160,6 +214,7 @@ class _AppHome extends StatefulWidget {
   final String username;
   final String cidn;
   final AuthController auth;
+  final CallController calls;
   final ThemeMode themeMode;
   final Future<String?> Function() onEditProfile;
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -218,11 +273,40 @@ class _AppHomeState extends State<_AppHome> {
                   ),
                 ],
               ),
+            if (widget.calls.status != SignalingStatus.ready ||
+                (widget.calls.message != null && widget.calls.call == null))
+              MaterialBanner(
+                content: Text(
+                  widget.calls.status == SignalingStatus.connecting
+                      ? 'Connecting for calls…'
+                      : widget.calls.message ??
+                            'Calling is unavailable. Connect and try again.',
+                ),
+                actions: [
+                  TextButton(
+                    key: const ValueKey('reconnect-calls'),
+                    onPressed: widget.calls.status == SignalingStatus.connecting
+                        ? null
+                        : widget.calls.status == SignalingStatus.ready
+                        ? widget.calls.clearMessage
+                        : widget.calls.reconnect,
+                    child: Text(
+                      widget.calls.status == SignalingStatus.ready
+                          ? 'Dismiss'
+                          : 'Connect',
+                    ),
+                  ),
+                ],
+              ),
             Expanded(
               child: IndexedStack(
                 index: _selectedPage,
                 children: [
-                  const NewCallScreen(key: ValueKey('dialer'), embedded: true),
+                  NewCallScreen(
+                    key: const ValueKey('dialer'),
+                    embedded: true,
+                    onDial: widget.calls.invite,
+                  ),
                   HomeScreen(username: widget.username, cidn: widget.cidn),
                 ],
               ),

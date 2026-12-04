@@ -4,7 +4,7 @@
 
 `app/lib/auth` owns the v1 HTTP client, session controller, typed account responses
 and secure-storage adapter. `app/lib/app` owns navigation and lifecycle polling;
-`screens` holds account forms, dialer/call previews and settings; `models` holds
+`screens` holds account forms, the dialer/call screen and settings; `models` holds
 local preference state; `ui` contains shared widgets. `native/` is an independent C++20
 build/linkage foundation, with no media or Flutter bridge yet.
 
@@ -28,10 +28,9 @@ and warns that login will be needed after restart; there is no plaintext fallbac
 Signed-in navigation has Keypad and Home bottom tabs plus a settings button. Keypad
 is the initial tab and retains its input across tab changes. Home displays the real
 account username and CIDN. Favorites, recents, contacts, contact editing and blocking
-are not part of the app. Dialer input,
-call controls and notification/sound preferences are local preview state and reset
-on restart/logout. CIDNs throughout the UI are ten-digit strings.
-No calls, sounds, microphone access or notifications are implemented. Native code
+are not part of the app. Dialer input and notification/sound preference previews stay in memory and reset
+on restart/logout. Call controls use the signaling server. CIDNs throughout the UI are ten-digit strings.
+No voice audio, sounds, microphone access or notifications are implemented. Native code
 must remain independent of account storage. Retain the bundled Inter font license.
 
 ## Server contract and configuration
@@ -93,7 +92,8 @@ It verifies actual encrypted preferences and restores the same token after an
 explicit Android process stop. Offline startup uses an unreachable local test
 endpoint; expiry uses an injected future clock without changing the phone clock.
 Those checks establish client behavior, not seven days of elapsed production time.
-Calling, audio, notification delivery and keypad tones remain unimplemented.
+The auth-only device suite deliberately disables signaling and never calls
+another account. Voice audio, notification delivery and keypad tones remain unimplemented.
 
 Android CI uses `:app:lintDebug` to validate the application. Running unqualified
 `lintDebug` also runs each third-party plugin's standalone checks. Secure storage
@@ -117,3 +117,32 @@ implemented. Use reviewed cryptographic/protocol libraries for security rather
 than custom encryption or handshakes. Signaling alone does not establish a secure
 media path. The current native code remains a build skeleton; no audio is added
 by this decision.
+
+## Foreground call control
+
+`app/lib/calling` owns native Dart WebSocket transport, typed snapshots and a
+session-bound controller; `CallScreen` replaces the old sample controls. This uses
+the canonical [signaling v1 contract](https://github.com/bibekjoshi01/connect-server/blob/82fa9d0a53500cac520e409b139a87c1a8d74c82/contracts/signaling/v1.md).
+The backend and Nginx WebSocket location must be deployed before phone testing;
+the public origin alone does not establish that signaling is deployed.
+
+Tokens travel only in the Authorization header. Verified TLS/origin policy is
+shared with auth; redirects/compression are disabled. Socket messages are limited
+to 4 KiB, commands to 1 KiB, connection/ready/command waits to ten seconds each.
+Call state comes from versioned server events. Acceptance is distinct from media
+connectivity; there is no duration, microphone or speaker UI claiming real audio.
+No account IDs, credentials or call payloads are logged.
+
+The app connects after account initialization and recovery-code acknowledgement.
+Incoming calls appear over the current route. Hidden/paused/detached lifecycle
+states close the socket and end call UI; resume opens a fresh connection. Other
+socket failures require an explicit Connect action and trigger session validation.
+No mutation is retried. Auth loss clears call/peer data, and late old-connection
+responses cannot restore it. Unknown invite outcomes close the socket so a call
+created before a lost acknowledgement cannot remain orphaned.
+
+`make app-check` includes local real-WebSocket transport tests, controller races
+and call-screen navigation/accessibility. These do not establish deployed-server
+or two-phone acceptance. Test both directions on two accounts after deployment,
+including call rejection/cancellation, busy/unavailable peers, logout, lock/sleep
+and network loss. Background receiving and native media are separate milestones.
