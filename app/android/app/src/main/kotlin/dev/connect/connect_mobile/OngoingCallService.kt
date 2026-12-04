@@ -10,9 +10,11 @@ import android.os.IBinder
 
 class OngoingCallService : Service() {
     private var owner: String? = null
+    private var latestStartId = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         instance = this
+        latestStartId = startId
         owner = (application as ConnectApplication).calls.currentId()
         (application as ConnectApplication).calls.serviceStarted(this)
         return START_NOT_STICKY
@@ -30,6 +32,11 @@ class OngoingCallService : Service() {
 
     companion object {
         private var instance: OngoingCallService? = null
+
+        fun stopCall(id: String) {
+            val service = instance ?: return
+            if (service.owner == id) service.stopSelfResult(service.latestStartId)
+        }
 
         fun promoteMicrophone(context: Context, notification: Notification) {
             val service = instance ?: throw IllegalStateException("Call service unavailable")

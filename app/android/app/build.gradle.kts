@@ -12,6 +12,10 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    buildFeatures {
+        resValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -60,6 +64,7 @@ android {
         defaultConfig.resValue("string", "google_api_key", apiKey["current_key"] as String)
     }
     if (gradle.startParameter.taskNames.any { it.contains("release", true) }) {
+        require(providers.gradleProperty("connectQa").orNull != "true") { "QA configuration cannot produce a release build" }
         require(signingFile.exists()) { "Release requires private app/android/key.properties signing configuration" }
         require(firebaseFile.exists()) { "Release requires app/android/app/google-services.json for incoming calls" }
     }

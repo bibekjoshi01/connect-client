@@ -49,8 +49,9 @@ run: deps
 apk: deps
 	cd app && "$(FLUTTER)" build apk --debug --no-pub --dart-define=API_BASE_URL="$(API_BASE_URL)"
 
+# Release must let Flutter regenerate the registrant without dev-only plugins.
 release: deps
-	cd app && "$(FLUTTER)" build apk --release --no-pub --dart-define=API_BASE_URL="$(API_BASE_URL)"
+	cd app && "$(FLUTTER)" build apk --release --dart-define=API_BASE_URL="$(API_BASE_URL)"
 
 build: native-build apk
 

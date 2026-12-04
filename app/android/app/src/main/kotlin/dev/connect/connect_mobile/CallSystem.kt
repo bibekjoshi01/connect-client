@@ -471,7 +471,7 @@ class CallSystem(private val app: ConnectApplication) {
                 oldJob?.cancel()
             }
         }
-        app.stopService(Intent(app, OngoingCallService::class.java))
+        OngoingCallService.stopCall(id)
     }
 
     fun showPush(data: Map<String, String>) {
