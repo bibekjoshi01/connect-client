@@ -37,6 +37,7 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
     @Volatile private var closed = false
     @Volatile private var startingId: String? = null
     private var permission: MethodChannel.Result? = null
+    private var packetInFlight = false
 
     init { channel.setMethodCallHandler(::handle) }
     fun onForeground() { synchronized(stateLock) { foreground = true } }
@@ -48,6 +49,31 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
     }
     private fun emit(id: String, name: String, value: Any) {
         if (!closed) channel.invokeMethod(name, mapOf("call_id" to id, "value" to value))
+    }
+    // One acknowledged platform message in flight. A stalled Dart isolate cannot
+    // build an unbounded engine message queue or keep capture alive indefinitely.
+    private fun emitPacket(id: String, packet: ByteArray) {
+        if (closed || session?.id != id || packetInFlight) return
+        packetInFlight = true
+        val generation = epoch.get()
+        val timeout = Runnable {
+            if (epoch.get() == generation && packetInFlight) stopCurrent("interrupted")
+        }
+        main.postDelayed(timeout, 2000)
+        channel.invokeMethod("packet", mapOf("call_id" to id, "value" to packet), object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                main.removeCallbacks(timeout)
+                if (epoch.get() == generation) packetInFlight = false
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                main.removeCallbacks(timeout)
+                if (epoch.get() == generation) stopCurrent("interrupted")
+            }
+            override fun notImplemented() {
+                main.removeCallbacks(timeout)
+                if (epoch.get() == generation) stopCurrent("interrupted")
+            }
+        })
     }
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (closed) { result.error("unavailable", "Audio unavailable", null); return }
@@ -84,7 +110,7 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
                     var created: VoiceSession? = null
                     try {
                         created = VoiceSession(activity, id, ssrc, sequence, timestamp,
-                            { packet -> if (session?.id == id) emit(id, "packet", packet) },
+                            { packet -> emitPacket(id, packet) },
                             { main.post { if (session?.id == id) stopCurrent("interrupted") } })
                         synchronized(stateLock) {
                             if (closed || !foreground || epoch.get() != generation) throw IllegalStateException()
@@ -121,6 +147,7 @@ internal class VoiceAudioHost(private val activity: Activity, private val channe
     }
     private fun stopCurrent(error: String?) = synchronized(stateLock) {
         epoch.incrementAndGet()
+        packetInFlight = false
         val old = session; session = null
         old?.stopNow()
         if (old != null) {
