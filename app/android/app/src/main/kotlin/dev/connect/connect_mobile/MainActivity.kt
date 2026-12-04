@@ -14,6 +14,16 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var voiceAudio: VoiceAudioHost? = null
+
+    override fun onStart() { super.onStart(); voiceAudio?.onForeground() }
+    override fun onStop() { voiceAudio?.onBackground(); super.onStop() }
+    override fun onDestroy() { voiceAudio?.close(); voiceAudio = null; super.onDestroy() }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        voiceAudio?.permissionResult(requestCode, grantResults)
+    }
+
     private val isQaBuild: Boolean
         get() = packageName.endsWith(".qa") &&
             (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -29,6 +39,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        voiceAudio = VoiceAudioHost(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "connect/audio"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "connect/privacy")
             .setMethodCallHandler { call, result ->
                 if (call.method == "qaPrivacyStatus" && isQaBuild) {

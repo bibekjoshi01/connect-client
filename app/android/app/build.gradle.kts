@@ -40,6 +40,13 @@ android {
         }
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     // Release signing is intentionally unconfigured. Stage 0 supports debug APKs.
 }
 

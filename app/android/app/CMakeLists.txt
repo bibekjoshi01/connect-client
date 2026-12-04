@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(connect_android_audio LANGUAGES CXX)
+set(BUILD_TESTING OFF CACHE BOOL "Host tests run separately" FORCE)
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../../native" "${CMAKE_CURRENT_BINARY_DIR}/connect-native")
+add_library(connect_audio SHARED src/main/cpp/audio_jni.cpp)
+target_link_libraries(connect_audio PRIVATE connect_rtc)
+target_compile_features(connect_audio PRIVATE cxx_std_20)
+target_compile_options(connect_audio PRIVATE -Wall -Wextra -Werror)
