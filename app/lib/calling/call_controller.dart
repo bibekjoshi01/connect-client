@@ -1,0 +1,344 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../auth/auth_models.dart';
+import 'signaling_models.dart';
+import 'signaling_transport.dart';
+
+/// Owns one foreground connection and one server-authoritative call. No command
+/// retries, media state, audio timers, or background-delivery promises live here.
+class CallController extends ChangeNotifier {
+  CallController({
+    required this.connect,
+    this.onSessionCheck,
+    this.commandTimeout = const Duration(seconds: 10),
+  });
+  final SignalConnector connect;
+  final VoidCallback? onSessionCheck;
+  final Duration commandTimeout;
+  AccountSession? _session;
+  SignalConnection? _connection;
+  StreamSubscription<SignalEvent>? _subscription;
+  Timer? _deadline;
+  String? _pendingId;
+  String? _pendingType;
+  String? _pendingCallId;
+  int _epoch = 0;
+  bool _foreground = true;
+  bool _disposed = false;
+  SignalingStatus _status = SignalingStatus.offline;
+  CallSnapshot? _call;
+  String? _message;
+
+  SignalingStatus get status => _status;
+  CallSnapshot? get call => _call;
+  String? get message => _message;
+  bool get busy => _pendingId != null;
+
+  void _emit() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void setSession(AccountSession? session) {
+    if (_disposed) return;
+    if (session != null && !session.expiresAt.isAfter(DateTime.now())) {
+      session = null;
+    }
+    if (_session?.token == session?.token) {
+      _session = session;
+      return;
+    }
+    _session = session;
+    _resetTransport();
+    _call = null;
+    _message = null;
+    _emit();
+    if (session != null) reconnect();
+  }
+
+  void setForeground(bool value) {
+    if (_disposed || _foreground == value) return;
+    _foreground = value;
+    if (!value) {
+      _lost('disconnected', checkSession: false);
+    } else {
+      reconnect();
+    }
+  }
+
+  void reconnect() {
+    if (_disposed ||
+        !_foreground ||
+        _session == null ||
+        _status != SignalingStatus.offline) {
+      return;
+    }
+    if (!_session!.expiresAt.isAfter(DateTime.now())) {
+      setSession(null);
+      return;
+    }
+    final epoch = ++_epoch;
+    final token = _session!.token;
+    _status = SignalingStatus.connecting;
+    _message = null;
+    _emit();
+    unawaited(_open(token, epoch));
+  }
+
+  Future<void> _open(String token, int epoch) async {
+    try {
+      final connection = await connect(token);
+      if (_disposed || epoch != _epoch) {
+        await _close(connection);
+        return;
+      }
+      _connection = connection;
+      _deadline = Timer(commandTimeout, () => _lost('timeout'));
+      _subscription = connection.events.listen(
+        (event) {
+          if (!_disposed && epoch == _epoch) _event(event);
+        },
+        onError: (Object _) {
+          if (!_disposed && epoch == _epoch) _lost('disconnected');
+        },
+        onDone: () {
+          if (!_disposed && epoch == _epoch) _lost('disconnected');
+        },
+      );
+    } catch (error) {
+      if (_disposed || epoch != _epoch) return;
+      _lost(
+        'unavailable',
+        checkSession: error is SignalingFailure && error.code == 'unauthorized',
+      );
+    }
+  }
+
+  void _event(SignalEvent event) {
+    if (_status == SignalingStatus.connecting) {
+      if (event.type != 'ready') {
+        _lost('unavailable');
+        return;
+      }
+      _deadline?.cancel();
+      _status = SignalingStatus.ready;
+      _emit();
+      return;
+    }
+    switch (event.type) {
+      case 'ready':
+        _lost('unavailable');
+      case 'call':
+        _snapshot(event.call!);
+      case 'ack':
+        if (event.requestId != _pendingId) return;
+        if (_pendingType == 'invite' && _call?.id != event.callId) {
+          _lost('unavailable');
+          return;
+        }
+        _clearPending();
+        _emit();
+      case 'error':
+        if (event.requestId != _pendingId) return;
+        _message = _errorText(event.error!);
+        if (_pendingType == 'invite' && _call?.phase == CallPhase.inviting) {
+          _call = _call!.end(event.error!);
+        } else if (event.error == 'not_found' && _call?.id == _pendingCallId) {
+          _call = _call?.end('disconnected');
+        }
+        _clearPending();
+        _emit();
+    }
+  }
+
+  void _snapshot(CallSnapshot value) {
+    if (value.peerCidn == _session?.profile.cidn) {
+      _lost('unavailable');
+      return;
+    }
+    final previous = _call;
+    if (previous?.id == value.id) {
+      if (value.version <= previous!.version) return;
+      if (previous.peerCidn != value.peerCidn ||
+          previous.incoming != value.incoming ||
+          value.phase.index < previous.phase.index ||
+          previous.ended) {
+        _lost('unavailable');
+        return;
+      }
+    } else {
+      // Repeated terminal replies for an old call cannot overwrite a new call.
+      if (value.ended) return;
+      if (value.phase != CallPhase.ringing ||
+          (previous != null &&
+              !previous.ended &&
+              previous.phase != CallPhase.inviting)) {
+        _lost('unavailable');
+        return;
+      }
+      // Simultaneous cross-invites can make this device the callee instead.
+      if (previous?.phase == CallPhase.inviting &&
+          !value.incoming &&
+          previous!.peerCidn != value.peerCidn) {
+        _lost('unavailable');
+        return;
+      }
+    }
+    _call = value;
+    _message = null;
+    if (value.ended) _clearPending();
+    _emit();
+  }
+
+  void invite(String cidn) {
+    if (_disposed) return;
+    if (cidnError(cidn) != null || cidn == _session?.profile.cidn) {
+      _message = 'Enter another person’s valid 10-digit CIDN.';
+      _emit();
+      return;
+    }
+    if (_status != SignalingStatus.ready) {
+      _message = 'Calling is unavailable. Connect and try again.';
+      _emit();
+      return;
+    }
+    if (busy || (_call != null && !_call!.ended)) return;
+    _call = CallSnapshot(
+      version: 0,
+      phase: CallPhase.inviting,
+      incoming: false,
+      peerCidn: cidn,
+      peerUsername: '',
+    );
+    _send('invite', {'to_cidn': cidn});
+  }
+
+  void accept() {
+    final current = _call;
+    if (current == null ||
+        !current.incoming ||
+        current.phase != CallPhase.ringing) {
+      return;
+    }
+    _send('accept', {'call_id': current.id!});
+  }
+
+  void end() {
+    final current = _call;
+    if (current == null || current.ended) return;
+    if (current.phase == CallPhase.inviting) {
+      // An invite may have succeeded before its reply. Closing the socket ends
+      // any such server call; never retry or invent an unconfirmed call ID.
+      _lost('cancelled', checkSession: false);
+      return;
+    }
+    final action = current.phase == CallPhase.accepted
+        ? 'hangup'
+        : current.incoming
+        ? 'reject'
+        : 'cancel';
+    _send(action, {'call_id': current.id!});
+  }
+
+  void dismiss() {
+    if (_call?.ended != true) return;
+    _call = null;
+    _message = null;
+    _emit();
+  }
+
+  void _send(String type, Map<String, String> fields) {
+    if (_disposed ||
+        busy ||
+        _status != SignalingStatus.ready ||
+        _connection == null) {
+      return;
+    }
+    if (_session?.expiresAt.isAfter(DateTime.now()) != true) {
+      setSession(null);
+      return;
+    }
+    _pendingId = _requestId();
+    _pendingType = type;
+    _pendingCallId = fields['call_id'];
+    _message = null;
+    _deadline?.cancel();
+    _deadline = Timer(commandTimeout, () => _lost('timeout'));
+    try {
+      _connection!.send({'type': type, 'request_id': _pendingId!, ...fields});
+      _emit();
+    } catch (_) {
+      _lost('disconnected');
+    }
+  }
+
+  void _clearPending() {
+    _pendingId = null;
+    _pendingType = null;
+    _pendingCallId = null;
+    _deadline?.cancel();
+    _deadline = null;
+  }
+
+  void _resetTransport() {
+    _epoch++;
+    _clearPending();
+    final subscription = _subscription;
+    _subscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
+    final connection = _connection;
+    _connection = null;
+    if (connection != null) unawaited(_close(connection));
+    _status = SignalingStatus.offline;
+  }
+
+  Future<void> _close(SignalConnection connection) async {
+    try {
+      await connection.close();
+    } catch (_) {
+      /* Best effort on teardown. */
+    }
+  }
+
+  void _lost(String reason, {bool checkSession = true}) {
+    _resetTransport();
+    if (_call != null && !_call!.ended) _call = _call!.end(reason);
+    _message = reason == 'cancelled'
+        ? null
+        : reason == 'timeout'
+        ? 'Could not confirm the call. Reconnect before trying again.'
+        : 'Calling is unavailable. Connect and try again.';
+    _emit();
+    if (checkSession && !_disposed && _session != null) onSessionCheck?.call();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _resetTransport();
+    _session = null;
+    _call = null;
+    super.dispose();
+  }
+}
+
+String _requestId() {
+  final random = Random.secure();
+  final bytes = List.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
+String _errorText(String error) => switch (error) {
+  'busy' => 'That person is already in a call.',
+  'unavailable' =>
+    'That person is unavailable. Both apps must be open and connected.',
+  'rate_limited' => 'Too many call attempts. Please wait a minute.',
+  'conflict' => 'The call has changed. Check its current state.',
+  'not_found' => 'This call is no longer available.',
+  _ => 'The call could not be started. Check the CIDN and try again.',
+};
