@@ -13,7 +13,8 @@ for current behavior, toolchains and the pinned server API.
 - Preserve the server's CIDN, session-expiry and atomic revocation rules when implementing integration. CIDNs are ten-digit strings preserving leading zeros; all repeated-digit values are invalid.
 - Keep Android lifecycle, Keystore and audio routing behind Kotlin interfaces. Native code must remain independent of Flutter, account storage and the Go backend.
 - Never commit or log secrets, tokens, credentials, private keys, audio or signing configuration. Server database credentials and TLS private keys must never enter the APK.
-- Never disable TLS verification, invent cryptography or add a WebRTC engine. Review media protocols and trust assumptions before implementation.
+- Connect is a VoIP/communication-systems project: implement our own native calling pipeline, not WebRTC or a complete calling SDK. Keep capture/playback, codec, packet transport, jitter buffering and signal-processing algorithms behind separate interfaces and implement them incrementally.
+- Never disable TLS verification or invent cryptography/handshakes. Use reviewed protocol and cryptographic libraries; review peer media identity and trust assumptions before implementation.
 - Pin dependencies, validate input, bound resources and use timeouts. Preserve bundled font licenses.
 - Run relevant root Makefile checks and report unavailable checks honestly. Backend/host tests do not establish physical-device acceptance or reliable incoming-call delivery.
 - `make device-qa` creates live QA accounts and uses the isolated `.qa` Android package. Keep its process-identity guard, secret redaction and real secure-storage checks; never point destructive tests at a personal account or clear normal app data.

@@ -106,3 +106,14 @@ Follow README's manual auth flow on Android, including process restart, two devi
 network loss, incorrect credentials, session revocation, code replacement/replay and
 recovery without a CIDN. Android force-stop/background restrictions prevent instant
 revocation detection while offline and do not guarantee incoming-call delivery.
+
+## Native VoIP direction
+
+Build our own calling pipeline for this communication-systems project, without
+WebRTC or a complete calling SDK. Separate Android capture/playback from the
+portable encoder/decoder, packet transport, jitter buffer and signal processing.
+Keep algorithms replaceable and testable through small interfaces as each part is
+implemented. Use reviewed cryptographic/protocol libraries for security rather
+than custom encryption or handshakes. Signaling alone does not establish a secure
+media path. The current native code remains a build skeleton; no audio is added
+by this decision.
