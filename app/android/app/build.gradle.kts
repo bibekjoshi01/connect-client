@@ -101,6 +101,7 @@ flutter {
 
 // Platform calling and push transport only; our native media engine is unchanged.
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-telecom:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.firebase:firebase-messaging:26.0.2")

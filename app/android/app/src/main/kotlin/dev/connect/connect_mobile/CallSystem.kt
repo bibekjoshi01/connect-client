@@ -71,6 +71,7 @@ class CallSystem(private val app: ConnectApplication) {
     private var endpointType = CallEndpointCompat.TYPE_EARPIECE
     private val actionPrefs = app.getSharedPreferences("call_actions", Context.MODE_PRIVATE)
     private val terminal = ArrayDeque<String>()
+    private val pushDiagnostics = app.getSharedPreferences("push_diagnostics", Context.MODE_PRIVATE)
 
     internal fun currentId() = current?.id
 
@@ -201,11 +202,15 @@ class CallSystem(private val app: ConnectApplication) {
                     result.success(
                         mapOf(
                             "notifications" to manager.areNotificationsEnabled(),
+                            "incoming_channel" to
+                                (manager.getNotificationChannel("connect_incoming")?.importance !=
+                                    NotificationManager.IMPORTANCE_NONE),
                             "full_screen" to
                                 (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
                             "push" to com.google.firebase.FirebaseApp.getApps(app).isNotEmpty(),
                         )
                     )
+                "pushDiagnostics" -> result.success(pushDiagnostics.all)
                 "pushToken" -> {
                     if (com.google.firebase.FirebaseApp.getApps(app).isEmpty()) result.success(null)
                     else
@@ -492,9 +497,33 @@ class CallSystem(private val app: ConnectApplication) {
         OngoingCallService.stopCall(id)
     }
 
-    fun showPush(data: Map<String, String>) {
-        val id = data["call_id"] ?: return
-        if (!validId(id)) return
+    fun recordPush(outcome: String) {
+        // Fixed local counters only. Never retain token, call, account or message data.
+        if (
+            outcome !in
+                setOf(
+                    "notified",
+                    "ended",
+                    "ignored",
+                    "expired",
+                    "invalid",
+                    "notifications_disabled",
+                    "presentation_failed",
+                )
+        )
+            return
+        synchronized(pushDiagnostics) {
+            val count = pushDiagnostics.getInt(outcome, 0)
+            pushDiagnostics
+                .edit()
+                .putInt(outcome, if (count == Int.MAX_VALUE) count else count + 1)
+                .apply()
+        }
+    }
+
+    fun showPush(data: Map<String, String>): String {
+        val id = data["call_id"] ?: return "invalid"
+        if (!validId(id)) return "invalid"
         if (data["kind"] == "call_ended") {
             if (terminal.size >= 16) terminal.removeFirst()
             terminal.addLast(id)
@@ -502,24 +531,40 @@ class CallSystem(private val app: ConnectApplication) {
                 ringingHint = null
                 manager.cancel(INCOMING_ID)
             }
-            return
+            return "ended"
         }
-        if (current != null || terminal.contains(id) || data["kind"] != "incoming_call") return
+        if (data["kind"] != "incoming_call") return "invalid"
+        if (current != null || terminal.contains(id) || ringingHint?.id == id) return "ignored"
         val deadline =
             try {
                 Instant.parse(data["deadline"]).toEpochMilli()
             } catch (_: Exception) {
-                return
+                return "invalid"
             }
-        if (deadline <= System.currentTimeMillis() || deadline > System.currentTimeMillis() + 60000)
-            return
-        val cidn = data["cidn"] ?: return
-        val name = data["username"] ?: return
-        if (!Regex("[0-9]{10}").matches(cidn) || !Regex("[a-z][a-z0-9_]{2,31}").matches(name))
-            return
+        if (deadline <= System.currentTimeMillis()) return "expired"
+        if (deadline > System.currentTimeMillis() + 60000) return "invalid"
+        val cidn = data["cidn"] ?: return "invalid"
+        val name = data["username"] ?: return "invalid"
+        if (
+            !Regex("[0-9]{10}").matches(cidn) ||
+                cidn.all { it == cidn.first() } ||
+                !Regex("[a-z][a-z0-9_]{2,31}").matches(name)
+        )
+            return "invalid"
+        if (
+            !manager.areNotificationsEnabled() ||
+                manager.getNotificationChannel("connect_incoming")?.importance ==
+                    NotificationManager.IMPORTANCE_NONE
+        )
+            return "notifications_disabled"
         val call = SystemCall(id, name, cidn, true, "ringing", deadline)
-        ringingHint = call
-        manager.notify(INCOMING_ID, notification(call))
+        return try {
+            manager.notify(INCOMING_ID, notification(call))
+            ringingHint = call
+            "notified"
+        } catch (_: SecurityException) {
+            "notifications_disabled"
+        }
     }
 
     internal fun notification(call: SystemCall): Notification {

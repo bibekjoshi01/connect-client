@@ -42,7 +42,7 @@ jobs:
           channel: stable
           flutter-version: '3.47.8'
       - run: make app-check apk
-      - run: cd app/android && ./gradlew :app:lintDebug --no-daemon
+      - run: make android-check
       - name: Cross-compile the independent native library for Android arm64
         run: |
           cmake -S native -B .build/native-android \

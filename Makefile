@@ -23,7 +23,7 @@ export ANDROID_HOME := $(ROOT_DIR)/.tools/android-sdk
 endif
 endif
 
-.PHONY: help deps run apk release build check app-check device-qa format app-format native-build native-test native-check native-format native-format-check
+.PHONY: help deps run apk release build check app-check android-check device-qa format app-format native-build native-test native-check native-format native-format-check
 
 help:
 	@echo 'Run these commands from the connect-client root:'
@@ -34,6 +34,7 @@ help:
 	@echo '  make build         Build the native library and debug APK'
 	@echo '  make check         Check and test Flutter and native code'
 	@echo '  make app-check     Check Dart formatting, analyze and run widget tests'
+	@echo '  make android-check Run Android unit tests and app lint'
 	@echo '  make device-qa     Live QA on an isolated Android install (creates a QA account)'
 	@echo '  make format        Format Dart and C++ source'
 	@echo '  make native-build  Build the portable C++ library'
@@ -59,6 +60,9 @@ app-check: deps
 	cd app && "$(DART)" format --output=none --set-exit-if-changed lib test integration_test
 	cd app && "$(FLUTTER)" analyze --no-pub --fatal-infos
 	cd app && "$(FLUTTER)" test --no-pub
+
+android-check: deps
+	cd app/android && ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g'
 
 device-qa: deps
 	python3 scripts/device_qa.py --flutter "$(FLUTTER)" --adb "$(ADB)" --device "$(DEVICE)" --api "$(API_BASE_URL)"

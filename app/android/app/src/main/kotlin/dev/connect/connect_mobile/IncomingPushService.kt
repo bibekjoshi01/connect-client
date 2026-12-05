@@ -6,8 +6,16 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 class IncomingPushService : FirebaseMessagingService() {
+    private val main = Handler(Looper.getMainLooper())
+    private val handoff =
+        PushHandoff(
+            { Looper.myLooper() == Looper.getMainLooper() },
+            { main.post(it) },
+            { main.removeCallbacks(it) },
+        )
+
     override fun onNewToken(token: String) {
-        Handler(Looper.getMainLooper()).post {
+        handoff.run {
             val app = application as ConnectApplication
             app.flutterEngine()
             app.calls.pushTokenChanged()
@@ -15,10 +23,11 @@ class IncomingPushService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // A push only displays a hint. The Flutter app authenticates and verifies
-        // the live server invite before an Answer action can start a microphone.
-        Handler(Looper.getMainLooper()).post {
-            (application as ConnectApplication).calls.showPush(message.data)
-        }
+        val app = application as ConnectApplication
+        // Returning before this task runs releases FCM's process/wake protection.
+        // Only native presentation happens here: no Flutter startup, network or mic.
+        var outcome = "presentation_failed"
+        val completed = handoff.run { outcome = app.calls.showPush(message.data) }
+        app.calls.recordPush(if (completed) outcome else "presentation_failed")
     }
 }
