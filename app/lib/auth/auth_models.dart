@@ -83,12 +83,15 @@ String? usernameError(String? value) =>
     ? null
     : 'Use 3–32 letters, numbers or underscores, starting with a letter.';
 
-String? cidnError(String? value) =>
-    value != null &&
-        RegExp(r'^[0-9]{10}$').hasMatch(value) &&
-        value.split('').toSet().length > 1
-    ? null
-    : 'Enter your 10-digit CIDN. Repeated-digit numbers are not valid.';
+String? cidnError(String? value) {
+  if (value == null || !RegExp(r'^[0-9]{10}$').hasMatch(value)) {
+    return 'Enter a 10-digit CIDN.';
+  }
+  if (value.split('').toSet().length == 1) {
+    return 'This CIDN is reserved because all ten digits are the same.';
+  }
+  return null;
+}
 
 String? newPasswordError(String? value) =>
     value != null && value.runes.length >= 15 && value.runes.length <= 128

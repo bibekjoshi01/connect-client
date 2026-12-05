@@ -52,12 +52,13 @@ class _NewCallScreenState extends State<NewCallScreen> {
       final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
       if (!mounted) return;
       final value = unformatCidn(clipboard?.text?.trim() ?? '');
+      final error = cidnError(value);
       setState(() {
-        if (cidnError(value) == null) {
+        if (error == null) {
           _callId = value;
           _error = null;
         } else {
-          _error = 'Paste a 10-digit CIDN.';
+          _error = error;
         }
       });
     } on PlatformException {
@@ -70,11 +71,13 @@ class _NewCallScreenState extends State<NewCallScreen> {
   }
 
   void _dial() {
-    if (cidnError(_callId) != null) {
-      setState(() => _error = 'Enter a 10-digit CIDN.');
+    final cidn = unformatCidn(_callId);
+    final error = cidnError(cidn);
+    if (error != null) {
+      setState(() => _error = error);
       return;
     }
-    widget.onDial(_callId);
+    widget.onDial(cidn);
   }
 
   @override

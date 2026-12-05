@@ -1,5 +1,6 @@
 import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
+import 'package:connect_mobile/screens/new_call_screen.dart';
 
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
@@ -148,7 +149,7 @@ void main() {
       for (final value in ['g' * 32, '${sampleCallId}0', null]) {
         clipboard = value;
         await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
-        expect(find.text('Paste a 10-digit CIDN.'), findsOneWidget);
+        expect(find.text('Enter a 10-digit CIDN.'), findsOneWidget);
         expect(find.text('5/10'), findsOneWidget);
       }
       fails = true;
@@ -158,10 +159,7 @@ void main() {
       clipboard = '  ${sampleCallId.toUpperCase()}  ';
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
-      expect(
-        find.text('Enter another person’s valid 10-digit CIDN.'),
-        findsOneWidget,
-      );
+      expect(find.text('You cannot call your own CIDN.'), findsOneWidget);
       clipboard = '987-654-3210';
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
@@ -216,6 +214,32 @@ void main() {
       await tester.longPress(find.byKey(const ValueKey('delete-call-id')));
       await tester.pumpAndSettle();
       expect(find.text('0/10'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reserved CIDNs explain the restriction and valid grouped numbers dial as raw digits',
+    (tester) async {
+      final attempts = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(home: NewCallScreen(onDial: attempts.add)),
+      );
+      await dial(tester, '8888888888');
+      expect(find.text('888-888-8888'), findsOneWidget);
+      expect(find.text('10/10'), findsOneWidget);
+      await tapVisible(tester, find.byKey(const ValueKey('start-call')));
+      expect(
+        find.text('This CIDN is reserved because all ten digits are the same.'),
+        findsOneWidget,
+      );
+      expect(attempts, isEmpty);
+      await tester.longPress(find.byKey(const ValueKey('delete-call-id')));
+      await tester.pumpAndSettle();
+      await dial(tester, peerCidn);
+      expect(find.text('987-654-3210'), findsOneWidget);
+      await tapVisible(tester, find.byKey(const ValueKey('start-call')));
+      expect(attempts, [peerCidn]);
+      expect(find.byKey(const ValueKey('call-id-error')), findsNothing);
     },
   );
 

@@ -229,8 +229,9 @@ class CallController extends ChangeNotifier {
 
   void invite(String cidn) {
     if (_disposed) return;
-    if (cidnError(cidn) != null || cidn == _session?.profile.cidn) {
-      _message = 'Enter another person’s valid 10-digit CIDN.';
+    final error = cidnError(cidn);
+    if (error != null || cidn == _session?.profile.cidn) {
+      _message = error ?? 'You cannot call your own CIDN.';
       _emit();
       return;
     }
