@@ -9,6 +9,7 @@ import 'package:connect_mobile/auth/auth_models.dart';
 import 'package:connect_mobile/auth/session_store.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
+import 'package:connect_mobile/ui/cidn_format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -92,7 +93,10 @@ Future<void> qaEnter(WidgetTester tester, String field, String value) async {
   await tester.enterText(finder, value);
   await tester.pumpAndSettle(const Duration(milliseconds: 300));
   qaCheck(
-    tester.widget<TextFormField>(finder).controller?.text == value,
+    tester.widget<TextFormField>(finder).controller?.text ==
+        (field == 'cidn-field' || field == 'contact-cidn-field'
+            ? formatCidn(unformatCidn(value))
+            : value),
     'Android field must retain the intended test input',
   );
 }

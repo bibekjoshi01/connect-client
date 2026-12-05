@@ -4,6 +4,7 @@ import 'package:connect_mobile/auth/auth_api.dart';
 import 'package:connect_mobile/auth/auth_models.dart';
 import 'package:connect_mobile/auth/session_store.dart';
 import 'package:connect_mobile/contacts/contacts.dart';
+import 'package:connect_mobile/ui/cidn_format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -139,7 +140,7 @@ void main() {
       'My CIDN must show the real username',
     );
     qaCheck(
-      find.text(cidn).evaluate().isNotEmpty,
+      find.text(formatCidn(cidn)).evaluate().isNotEmpty,
       'My CIDN must show the assigned CIDN',
     );
     await qaBack(tester);
@@ -199,13 +200,13 @@ void main() {
     await Clipboard.setData(ClipboardData(text: cidn));
     await qaTap(tester, qaKey('paste-call-id'));
     qaCheck(
-      tester.widget<Text>(qaKey('call-id-display')).data == cidn,
+      tester.widget<Text>(qaKey('call-id-display')).data == formatCidn(cidn),
       'Native clipboard paste must preserve all digits',
     );
     await qaTap(tester, qaKey('contacts-tab'));
     await qaTap(tester, qaKey('keypad-tab'));
     qaCheck(
-      tester.widget<Text>(qaKey('call-id-display')).data == cidn,
+      tester.widget<Text>(qaKey('call-id-display')).data == formatCidn(cidn),
       'Tabs must retain keypad input',
     );
     // Auth QA deliberately has no calling connection and never calls another account.
@@ -248,7 +249,7 @@ void main() {
     await qaTap(tester, find.text('My CIDN'));
     await qaTap(tester, find.text('Copy CIDN'));
     qaCheck(
-      (await Clipboard.getData(Clipboard.kTextPlain))?.text == cidn,
+      (await Clipboard.getData(Clipboard.kTextPlain))?.text == formatCidn(cidn),
       'Native CIDN copy must work',
     );
     await qaBack(tester);
@@ -368,7 +369,7 @@ void main() {
     await qaSaveCodes(tester);
     qaCheck(
       tester.widget<TextFormField>(qaKey('cidn-field')).controller?.text ==
-          cidn,
+          formatCidn(cidn),
       'Recovered CIDN must prefill login',
     );
     await qaStatus(

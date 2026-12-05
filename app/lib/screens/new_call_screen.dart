@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../ui/app_theme.dart';
 import '../auth/auth_models.dart';
+import '../ui/cidn_format.dart';
 
 class NewCallScreen extends StatefulWidget {
   const NewCallScreen({
@@ -50,7 +51,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
     try {
       final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
       if (!mounted) return;
-      final value = clipboard?.text?.trim().toLowerCase() ?? '';
+      final value = unformatCidn(clipboard?.text?.trim() ?? '');
       setState(() {
         if (cidnError(value) == null) {
           _callId = value;
@@ -101,7 +102,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            _callId.isEmpty ? 'CIDN' : _callId,
+                            _callId.isEmpty ? 'CIDN' : formatCidn(_callId),
                             key: const ValueKey('call-id-display'),
                             textAlign: TextAlign.center,
                             maxLines: 1,

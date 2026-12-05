@@ -33,7 +33,8 @@ permission or server sync. Failed reads block writes; failed writes preserve sav
 data. Local contact names are separate from server usernames; in-app call screens
 show both when available. Favorites, recents and blocking are not implemented.
 Dialer input stays in memory and resets on restart/logout. Android owns notification
-settings. Call controls use the signaling server. CIDNs are ten-digit strings.
+settings. Call controls use the signaling server. CIDNs display as `123-456-7890`;
+input/copy/paste supports grouping, while API and storage values keep ten raw digits.
 Microphone capture/playback requires explicit local call acceptance and permission. Android Telecom and a foreground call service keep established calls alive while locked/backgrounded. Incoming call notifications use expiring FCM hints. Native code
 must remain independent of account storage. Retain the bundled Inter font license.
 

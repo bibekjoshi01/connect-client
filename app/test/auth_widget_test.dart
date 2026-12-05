@@ -82,7 +82,7 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('more-tab')));
       await tap(tester, find.text('My CIDN'));
       expect(find.text('@alice'), findsOneWidget);
-      expect(find.text(testCidn), findsOneWidget);
+      expect(find.text('012-345-6789'), findsOneWidget);
     },
   );
 
@@ -98,14 +98,14 @@ void main() {
       );
       await newPassword(tester, 'Changed cedar mountain 72!');
       await tap(tester, find.byKey(const ValueKey('submit-account')));
-      expect(find.text(testCidn), findsOneWidget);
+      expect(find.text('012-345-6789'), findsOneWidget);
       await saveCodes(tester);
       expect(
         tester
             .widget<TextFormField>(find.byKey(const ValueKey('cidn-field')))
             .controller!
             .text,
-        testCidn,
+        '012-345-6789',
       );
       expect(find.byKey(const ValueKey('dialer')), findsNothing);
       await tester.enterText(

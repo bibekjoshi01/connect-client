@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../auth/auth_api.dart';
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
 import '../ui/components.dart';
+import '../ui/cidn_format.dart';
 import 'welcome_screen.dart';
 
 enum AccountAction { login, register, recover, rename, password, codes }
@@ -85,7 +85,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
   @override
   void initState() {
     super.initState();
-    _cidn.text = widget.auth.loginCidn ?? '';
+    _cidn.text = formatCidn(widget.auth.loginCidn ?? '');
     _username.text = widget.auth.session?.profile.username ?? '';
   }
 
@@ -117,7 +117,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
       final auth = widget.auth;
       switch (widget.action) {
         case AccountAction.login:
-          await auth.login(_cidn.text, _password.text);
+          await auth.login(unformatCidn(_cidn.text), _password.text);
         case AccountAction.register:
           await auth.register(_username.text, _newPassword.text);
         case AccountAction.recover:
@@ -209,10 +209,14 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                             controller: _cidn,
                             enabled: !busy,
                             keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            maxLength: 10,
+                            inputFormatters: [const CidnInputFormatter()],
+                            maxLength: 12,
+                            buildCounter: (
+                              context, {
+                              required currentLength,
+                              required isFocused,
+                              maxLength,
+                            }) => Text('${unformatCidn(_cidn.text).length}/10'),
                             autofillHints: const [AutofillHints.username],
                             decoration: textFieldDecoration(
                               context,
@@ -220,7 +224,8 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                               hint: 'Your 10-digit CIDN',
                             ),
                             textInputAction: TextInputAction.next,
-                            validator: cidnError,
+                            validator: (value) =>
+                                cidnError(unformatCidn(value ?? '')),
                           ),
                           const SizedBox(height: 16),
                         ],

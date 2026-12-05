@@ -170,7 +170,7 @@ void main() {
       await tap(tester, 'close-call');
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
-        peerCidn,
+        '987-654-3210',
       );
     },
   );

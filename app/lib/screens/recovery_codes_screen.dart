@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_models.dart';
 import '../ui/components.dart';
+import '../ui/cidn_format.dart';
 
 class RecoveryCodesScreen extends StatefulWidget {
   const RecoveryCodesScreen({
@@ -35,7 +36,7 @@ class _RecoveryCodesScreenState extends State<RecoveryCodesScreen> {
             ),
             const SectionLabel('Your permanent CIDN'),
             SelectableText(
-              widget.bundle.cidn,
+              formatCidn(widget.bundle.cidn),
               key: const ValueKey('assigned-cidn'),
               style: Theme.of(context).textTheme.headlineMedium,
             ),
@@ -62,7 +63,7 @@ class _RecoveryCodesScreenState extends State<RecoveryCodesScreen> {
                     'connect/privacy',
                   ).invokeMethod<void>(
                     'copyRecoveryCodes',
-                    'Connect CIDN: ${widget.bundle.cidn}\nRecovery codes:\n${widget.bundle.codes.join('\n')}',
+                    'Connect CIDN: ${formatCidn(widget.bundle.cidn)}\nRecovery codes:\n${widget.bundle.codes.join('\n')}',
                   );
                   if (context.mounted) {
                     showFeedback(

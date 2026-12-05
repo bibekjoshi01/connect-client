@@ -322,7 +322,7 @@ class CallSystem(private val app: ConnectApplication) {
                     try {
                         manager.addCall(
                             CallAttributesCompat(
-                                displayName = call.name.ifEmpty { call.cidn },
+                                displayName = call.name.ifEmpty { displayCidn(call.cidn) },
                                 address = Uri.parse("connect:${call.cidn}"),
                                 direction =
                                     if (call.incoming) CallAttributesCompat.DIRECTION_INCOMING
@@ -570,7 +570,10 @@ class CallSystem(private val app: ConnectApplication) {
     internal fun notification(call: SystemCall): Notification {
         val incoming = call.incoming && call.state == "ringing"
         val person =
-            Person.Builder().setName(call.name.ifEmpty { call.cidn }).setImportant(true).build()
+            Person.Builder()
+                .setName(call.name.ifEmpty { displayCidn(call.cidn) })
+                .setImportant(true)
+                .build()
         val open =
             PendingIntent.getActivity(
                 app,
@@ -631,6 +634,11 @@ class CallSystem(private val app: ConnectApplication) {
             .putExtra("call_action", action)
             .putExtra("action_nonce", nonce)
     }
+
+    private fun displayCidn(cidn: String): String =
+        if (Regex("[0-9]{10}").matches(cidn))
+            "${cidn.take(3)}-${cidn.substring(3, 6)}-${cidn.takeLast(4)}"
+        else cidn
 
     private fun stopRingback() {
         ringback?.stopTone()

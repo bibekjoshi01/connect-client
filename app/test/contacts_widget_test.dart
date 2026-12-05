@@ -111,7 +111,7 @@ void main() {
         'Work Friend',
       );
       expect(find.text('@bob'), findsOneWidget);
-      expect(find.text(peerCidn), findsOneWidget);
+      expect(find.text('987-654-3210'), findsOneWidget);
       await tapVisible(tester, find.byKey(const ValueKey('end-call')));
       await tapVisible(tester, find.byKey(const ValueKey('close-call')));
       expect(find.byKey(ValueKey('contact-$peerCidn')), findsOneWidget);
@@ -135,7 +135,7 @@ void main() {
             )
             .controller!
             .text,
-        peerCidn,
+        '987-654-3210',
       );
       await tester.enterText(
         find.byKey(const ValueKey('contact-name-field')),

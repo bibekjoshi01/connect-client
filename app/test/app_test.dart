@@ -88,7 +88,7 @@ void main() {
         testPassword,
       );
       await tapVisible(tester, find.byKey(const ValueKey('submit-account')));
-      expect(find.text(testCidn), findsOneWidget);
+      expect(find.text('012-345-6789'), findsOneWidget);
       expect(find.byKey(const ValueKey('dialer')), findsNothing);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('connect/privacy'),
@@ -162,7 +162,7 @@ void main() {
         find.text('Enter another person’s valid 10-digit CIDN.'),
         findsOneWidget,
       );
-      clipboard = peerCidn;
+      clipboard = '987-654-3210';
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(find.text('Calling…'), findsOneWidget);
@@ -197,7 +197,7 @@ void main() {
       expect(find.text('10/10'), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
-        '0123456789',
+        '012-345-6789',
       );
       await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
       expect(find.text('No Contacts Yet'), findsOneWidget);

@@ -8,6 +8,7 @@ import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
 import '../contacts/contacts.dart';
 import '../ui/app_theme.dart';
+import '../ui/cidn_format.dart';
 
 class CallScreen extends StatelessWidget {
   const CallScreen({
@@ -77,7 +78,9 @@ class CallScreen extends StatelessWidget {
                               savedName ??
                                   (call?.peerUsername.isNotEmpty == true
                                       ? '@${call!.peerUsername}'
-                                      : call?.peerCidn ?? 'Connect'),
+                                      : call == null
+                                      ? 'Connect'
+                                      : formatCidn(call.peerCidn)),
                               key: const ValueKey('call-peer'),
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.headlineLarge
@@ -95,7 +98,7 @@ class CallScreen extends StatelessWidget {
                                 call?.peerUsername.isNotEmpty == true) ...[
                               const SizedBox(height: 8),
                               Text(
-                                call!.peerCidn,
+                                formatCidn(call!.peerCidn),
                                 style: const TextStyle(color: Colors.white70),
                               ),
                             ],

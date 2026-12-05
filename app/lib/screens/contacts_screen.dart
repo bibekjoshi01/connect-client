@@ -1,10 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../auth/auth_models.dart';
 import '../contacts/contacts.dart';
 import '../ui/components.dart';
+import '../ui/cidn_format.dart';
 
 Future<void> editContact(
   BuildContext context,
@@ -49,7 +49,9 @@ class _ContactsScreenState extends State<ContactsScreen> {
       final matches = contacts.contacts
           .where(
             (c) =>
-                c.name.toLowerCase().contains(query) || c.cidn.contains(query),
+                c.name.toLowerCase().contains(query) ||
+                (unformatCidn(query).isNotEmpty &&
+                    c.cidn.contains(unformatCidn(query))),
           )
           .toList();
       final canEdit =
@@ -143,7 +145,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                             tint: index,
                           ),
                           title: Text(contact.name),
-                          subtitle: Text(contact.cidn),
+                          subtitle: Text(formatCidn(contact.cidn)),
                           onTap: canEdit
                               ? () => editContact(
                                   context,
@@ -188,7 +190,7 @@ class _ContactEditorState extends State<ContactEditor> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.contact?.name);
   late final _cidn = TextEditingController(
-    text: widget.contact?.cidn ?? widget.cidn,
+    text: formatCidn(widget.contact?.cidn ?? widget.cidn ?? ''),
   );
   bool _busy = false;
   String? _error;
@@ -209,7 +211,7 @@ class _ContactEditorState extends State<ContactEditor> {
     });
     try {
       await widget.contacts.save(
-        Contact(cidn: _cidn.text, name: _name.text),
+        Contact(cidn: unformatCidn(_cidn.text), name: _name.text),
         replacing: widget.contact?.cidn,
       );
       if (mounted) Navigator.pop(context);
@@ -288,16 +290,13 @@ class _ContactEditorState extends State<ContactEditor> {
                     enabled: !_busy,
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.done,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                      LengthLimitingTextInputFormatter(10),
-                    ],
+                    inputFormatters: [const CidnInputFormatter()],
                     decoration: textFieldDecoration(
                       context,
                       label: 'CIDN',
                       hint: '10-digit CIDN',
                     ),
-                    validator: (value) => cidnError(value ?? ''),
+                    validator: (value) => cidnError(unformatCidn(value ?? '')),
                     onFieldSubmitted: (_) => _save(),
                   ),
                   const SizedBox(height: 20),

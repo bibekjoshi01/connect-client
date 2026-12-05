@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/components.dart';
+import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
 import 'settings_pages.dart';
 import '../auth/auth_controller.dart';
@@ -172,7 +173,7 @@ class _MoreScreenState extends State<MoreScreen> {
               () => _open(
                 MyCallIdScreen(username: widget.username, cidn: widget.cidn),
               ),
-              subtitle: widget.cidn,
+              subtitle: formatCidn(widget.cidn),
             ),
             const Divider(indent: 58, height: .5),
             _row(

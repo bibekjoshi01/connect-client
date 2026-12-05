@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ui/components.dart';
+import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
 
 class MyCallIdScreen extends StatelessWidget {
@@ -40,7 +41,7 @@ class MyCallIdScreen extends StatelessWidget {
             child: Column(
               children: [
                 SelectableText(
-                  cidn,
+                  formatCidn(cidn),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 24,
@@ -52,7 +53,9 @@ class MyCallIdScreen extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () async {
                     try {
-                      await Clipboard.setData(ClipboardData(text: cidn));
+                      await Clipboard.setData(
+                        ClipboardData(text: formatCidn(cidn)),
+                      );
                       if (context.mounted) {
                         showFeedback(context, 'CIDN copied');
                       }

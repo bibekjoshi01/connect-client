@@ -12,6 +12,7 @@ for current behavior, toolchains and the pinned server API.
 - Verify saved sessions on startup, expiry on a timer, and revocation on resume/foreground polling. Ignore stale validation responses after a new auth mutation.
 - Canonical API schemas belong to `connect-server`. Coordinate API changes and update the reference pin deliberately.
 - Preserve the server's CIDN, session-expiry and atomic revocation rules when implementing integration. CIDNs are ten-digit strings preserving leading zeros; all repeated-digit values are invalid.
+- Display CIDNs as `123-456-7890` using `ui/cidn_format.dart`. Input, copy and paste support grouping; normalize at UI submission boundaries. Account/contact models, API requests, native identity and storage retain ten raw digits.
 - Keep Android lifecycle, Keystore and audio routing behind Kotlin interfaces. Native code must remain independent of Flutter, account storage and the Go backend.
 - Never commit or log secrets, tokens, credentials, private keys, audio or signing configuration. Server database credentials and TLS private keys must never enter the APK.
 - Connect is a VoIP/communication-systems project: implement our own native calling pipeline, not WebRTC or a complete calling SDK. Keep capture/playback, codec, packet transport, jitter buffering and signal-processing algorithms behind separate interfaces and implement them incrementally.
