@@ -7,8 +7,8 @@ import 'settings_pages.dart';
 import '../auth/auth_controller.dart';
 import 'auth_screen.dart';
 
-class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({
+class MoreScreen extends StatefulWidget {
+  const MoreScreen({
     super.key,
     required this.username,
     required this.cidn,
@@ -29,12 +29,12 @@ class ProfileScreen extends StatefulWidget {
 
   final CallPlatform platform;
   @override
-  State<ProfileScreen> createState() => _ProfileScreenState();
+  State<MoreScreen> createState() => _MoreScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _MoreScreenState extends State<MoreScreen> {
   String get _appearance => switch (widget.themeMode) {
-    ThemeMode.system => 'Use device setting',
+    ThemeMode.system => 'Use Device Setting',
     ThemeMode.light => 'Light',
     ThemeMode.dark => 'Dark',
   };
@@ -61,7 +61,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               for (final option in const [
                 (
                   ThemeMode.system,
-                  'Use device setting',
+                  'Use Device Setting',
                   CupertinoIcons.device_phone_portrait,
                 ),
                 (ThemeMode.light, 'Light', CupertinoIcons.sun_max),
@@ -91,9 +91,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _logout(BuildContext context) async {
     final reset = await confirmAction(
       context,
-      title: 'Log out?',
+      title: 'Log Out?',
       message: 'This revokes your session on this device. Use your CIDN and password to log in again.',
-      action: 'Log out',
+      action: 'Log Out',
     );
     if (context.mounted && reset == true) widget.onLogout();
   }
@@ -114,8 +114,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         MediaQuery.textScalerOf(context).scale(17) <= 23;
     final color = switch (title) {
       'Appearance' => const Color(0xFF606775),
-      'Notifications & sounds' => const Color(0xFFFF453A),
-      'Privacy & device' => const Color(0xFF34A565),
+      'Notifications & Sounds' => const Color(0xFFFF453A),
+      'Privacy & Device' => const Color(0xFF34A565),
       'My CIDN' => const Color(0xFF00A1A8),
       _ => const Color(0xFF007AFF),
     };
@@ -154,25 +154,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) => PageContent(
     children: [
-      SurfaceCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          contentPadding: const EdgeInsets.all(20),
-          leading: PersonAvatar(widget.username, radius: 30),
-          title: Text(
-            '@${widget.username}',
-            key: const ValueKey('preview-username'),
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          subtitle: Text('CIDN ${widget.cidn}'),
-          trailing: Icon(
-            CupertinoIcons.chevron_right,
-            size: 14,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-          onTap: widget.onEditProfile,
-        ),
-      ),
       const SectionLabel('Account'),
       SurfaceCard(
         padding: EdgeInsets.zero,
@@ -180,7 +161,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             _row(
               CupertinoIcons.person,
-              'Edit profile',
+              'Edit Profile',
               widget.onEditProfile,
               key: const ValueKey('edit-profile'),
             ),
@@ -196,7 +177,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const Divider(indent: 58, height: .5),
             _row(
               CupertinoIcons.lock,
-              'Change password',
+              'Change Password',
               () => _open(
                 AccountFormScreen(
                   auth: widget.auth,
@@ -207,7 +188,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const Divider(indent: 58, height: .5),
             _row(
               Icons.key_outlined,
-              'Replace recovery codes',
+              'Replace Recovery Codes',
               () => _open(
                 AccountFormScreen(
                   auth: widget.auth,
@@ -233,39 +214,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const Divider(indent: 58, height: .5),
             _row(
               CupertinoIcons.bell,
-              'Notifications & sounds',
+              'Notifications & Sounds',
               () => _open(PreferencesScreen(platform: widget.platform)),
             ),
           ],
         ),
       ),
-      const SectionLabel('More'),
+      const SectionLabel('Support'),
       SurfaceCard(
         padding: EdgeInsets.zero,
         child: Column(
           children: [
             _row(
               CupertinoIcons.shield,
-              'Privacy & device',
+              'Privacy & Device',
               () => _open(const PrivacyScreen()),
             ),
             const Divider(indent: 58, height: .5),
             _row(
               CupertinoIcons.question_circle,
-              'Help & feedback',
+              'Help & Feedback',
               () => _open(const HelpScreen()),
             ),
           ],
         ),
       ),
       const SizedBox(height: 24),
-      TextButton(
+      OutlinedButton.icon(
         key: const ValueKey('logout'),
-        onPressed: () => _logout(context),
-        child: Text(
-          'Log out',
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        onPressed: widget.auth.busy ? null : () => _logout(context),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.error,
+          side: BorderSide(
+            color: Theme.of(context).colorScheme.error.withValues(alpha: .45),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         ),
+        icon: const Icon(Icons.logout_rounded),
+        label: const Text('Log Out'),
       ),
       const SizedBox(height: 4),
       Text(

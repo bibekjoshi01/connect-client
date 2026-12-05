@@ -142,7 +142,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notifications & sounds')),
+    appBar: AppBar(title: const Text('Notifications & Sounds')),
     body: SafeArea(
       child: PageContent(
         children: [
@@ -156,7 +156,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
               children: [
                 ListTile(
                   leading: const Icon(CupertinoIcons.bell),
-                  title: const Text('Call notifications'),
+                  title: const Text('Call Notifications'),
                   subtitle: Text(
                     _flags['notifications'] == true
                         ? 'Allowed'
@@ -177,7 +177,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                   ),
                 ),
                 ListTile(
-                  title: const Text('Ringtone & vibration'),
+                  title: const Text('Ringtone & Vibration'),
                   subtitle: const Text(
                     'Change Incoming calls in Android notification settings',
                   ),
@@ -187,7 +187,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                       : null,
                 ),
                 ListTile(
-                  title: const Text('Lock-screen calls'),
+                  title: const Text('Lock-Screen Calls'),
                   subtitle: Text(
                     _flags['full_screen'] == true
                         ? 'Full-screen alerts allowed'
@@ -221,11 +221,11 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                       PushRegistrationState.registering
                   ? null
                   : widget.platform.retryRegistration,
-              child: const Text('Retry incoming call setup'),
+              child: const Text('Retry Incoming Call Setup'),
             ),
           if (_delivery.isNotEmpty)
             ExpansionTile(
-              title: const Text('Delivery diagnostics'),
+              title: const Text('Delivery Diagnostics'),
               children: [
                 for (final entry in _delivery.entries)
                   ListTile(
@@ -251,7 +251,7 @@ class HelpScreen extends StatelessWidget {
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
     appBar: AppBar(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('Help & feedback'),
+      title: const Text('Help & Feedback'),
     ),
     body: SafeArea(
       child: PageContent(
@@ -276,7 +276,7 @@ class HelpScreen extends StatelessWidget {
             ),
             (
               'Where is my data saved?',
-              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Dialer input stays in memory. Android manages call notification settings.',
+              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Contacts are saved securely for each account on this phone and are not synced to other phones. Dialer input stays in memory. Android manages call notification settings.',
             ),
             (
               'Can I move to another device?',
@@ -316,7 +316,7 @@ class PrivacyScreen extends StatelessWidget {
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
     appBar: AppBar(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('Privacy & device'),
+      title: const Text('Privacy & Device'),
     ),
     body: const SafeArea(
       child: PageContent(
@@ -326,7 +326,7 @@ class PrivacyScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Secure account access'),
+                Text('Secure Account Access'),
                 SizedBox(height: 12),
                 SupportingText(
                   'Account requests use verified HTTPS. The session token is stored using Android secure storage and excluded from backups. Passwords and recovery codes are not saved by the app. No audio is recorded.',
@@ -339,7 +339,7 @@ class PrivacyScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('One active session'),
+                Text('One Active Session'),
                 SizedBox(height: 12),
                 SupportingText(
                   'Logging in on another device revokes this session. Sessions expire after seven days and are checked when the app resumes and while it is active. There is no automatic refresh. Two-factor authentication is not enabled yet.',

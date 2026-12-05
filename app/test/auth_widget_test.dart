@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
+import 'contact_fakes.dart';
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
@@ -19,7 +20,13 @@ Future<void> start(
   MemorySessionStore store,
 ) async {
   final auth = AuthController(api: api, store: store);
-  await tester.pumpWidget(ConnectApp(auth: auth, calls: offlineCalls()));
+  await tester.pumpWidget(
+    ConnectApp(
+      auth: auth,
+      calls: offlineCalls(),
+      contactsStore: (_, _) => MemoryContactsStore(),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -72,9 +79,10 @@ void main() {
       );
       await tap(tester, find.byKey(const ValueKey('submit-account')));
       expect(find.byKey(const ValueKey('dialer')), findsOneWidget);
-      await tap(tester, find.byKey(const ValueKey('open-settings')));
+      await tap(tester, find.byKey(const ValueKey('more-tab')));
+      await tap(tester, find.text('My CIDN'));
       expect(find.text('@alice'), findsOneWidget);
-      expect(find.text('CIDN $testCidn'), findsOneWidget);
+      expect(find.text(testCidn), findsOneWidget);
     },
   );
 
@@ -114,16 +122,16 @@ void main() {
     (tester) async {
       final store = MemorySessionStore()..value = testSession();
       await start(tester, FakeAuthApi(), store);
-      await tap(tester, find.byKey(const ValueKey('open-settings')));
-      await tap(tester, find.text('Replace recovery codes'));
+      await tap(tester, find.byKey(const ValueKey('more-tab')));
+      await tap(tester, find.text('Replace Recovery Codes'));
       await tester.enterText(
         find.byKey(const ValueKey('password-field')),
         testPassword,
       );
       await tap(tester, find.byKey(const ValueKey('submit-account')));
       await saveCodes(tester);
-      await tap(tester, find.byKey(const ValueKey('open-settings')));
-      await tap(tester, find.text('Change password'));
+      await tap(tester, find.byKey(const ValueKey('more-tab')));
+      await tap(tester, find.text('Change Password'));
       await tester.enterText(
         find.byKey(const ValueKey('password-field')),
         testPassword,
@@ -145,8 +153,8 @@ void main() {
     final api = FakeAuthApi();
     final store = MemorySessionStore()..value = testSession();
     await start(tester, api, store);
-    await tap(tester, find.byKey(const ValueKey('open-settings')));
-    await tap(tester, find.text('Change password'));
+    await tap(tester, find.byKey(const ValueKey('more-tab')));
+    await tap(tester, find.text('Change Password'));
     api.revoked = true;
     for (final state in [
       AppLifecycleState.inactive,
@@ -159,7 +167,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     await tester.pumpAndSettle();
-    expect(find.text('Change password'), findsNothing);
+    expect(find.text('Change Password'), findsNothing);
     expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
     expect(store.value, isNull);
   });

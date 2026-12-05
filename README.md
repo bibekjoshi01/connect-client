@@ -8,8 +8,11 @@ Create an account, save its CIDN and recovery codes, then log in with CIDN and
 password. Sessions persist securely for up to seven days. Logging in on another
 device revokes the previous session.
 
-After login, the app opens to Keypad, with Home and Keypad bottom tabs. Home shows
-your username and CIDN; account settings are available from the top-right button.
+After login, the app opens to the center Keypad tab, with Contacts on the left
+and More on the right. More contains account settings, My CIDN and Log Out.
+Contacts save a name and CIDN securely for each account on this phone. Add, edit,
+search, delete or call a contact; contact names do not change account usernames.
+Contacts are local to this phone and are not synced to the server or other devices.
 Call signaling supports inviting, accepting/rejecting, cancelling and ending calls.
 Voice uses native Android I/O and our C++ G.711/RTP/jitter/PLC pipeline through a
 trusted TLS relay. Brief established-call interruptions have bounded reconnection. Android Telecom and a foreground call service keep an accepted
@@ -90,7 +93,7 @@ Makefile             All development commands
 
 1. Run `make run`, create an account, and privately save the ten recovery codes.
 2. Restart the app: it should restore the session and show the same CIDN.
-3. In Settings, rename the username; the CIDN must stay unchanged.
+3. In More → Edit Profile, rename the username; the CIDN must stay unchanged.
 4. Log in on a second device. The first signs out on resume, its next account
    request, or the next foreground check (every 30 seconds while online).
 5. Test password changes, code replacement, logout and code-only recovery.
@@ -127,8 +130,8 @@ Minimum Android version is **8.0 / API 26**. Register package
 Download the Android `google-services.json` to
 `app/android/app/google-services.json`. The build generates Firebase resources from
 that file; no server service-account key belongs in the app. Configure the server's
-FCM credentials using its deployment guide, then open Settings → Notifications &
-sounds on each phone and allow notifications/full-screen alerts as appropriate.
+FCM credentials using its deployment guide, then open More → Notifications &
+Sounds on each phone and allow notifications/full-screen alerts as appropriate.
 
 Create a signing key once; keep it and its passwords in your private backup:
 
@@ -163,7 +166,7 @@ Android Force stop blocks FCM until the app is opened again. Battery restriction
 Do Not Disturb and notification settings can silence incoming calls. Google Play
 publishing, if chosen, also requires its own policy and signing setup.
 
-Incoming call setup is shown in Settings → Notifications & sounds. A device is
+Incoming call setup is shown in More → Notifications & Sounds. A device is
 ready only after its address has been registered with the backend; temporary
 registration failures retry with bounded backoff and provide a Retry action.
 Delivery diagnostics show fixed local counters only, never account or device tokens.

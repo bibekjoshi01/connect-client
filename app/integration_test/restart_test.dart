@@ -1,5 +1,6 @@
 import 'package:connect_mobile/auth/auth_api.dart';
 import 'package:connect_mobile/auth/session_store.dart';
+import 'package:connect_mobile/contacts/contacts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -28,6 +29,24 @@ void main() {
       qaCheck(
         qaKey('dialer').evaluate().isNotEmpty,
         'Restored session must open the keypad',
+      );
+      final contacts = SecureContactsStore(api.origin, saved.profile.accountId);
+      qaCheck(
+        (await contacts.read()).any(
+          (c) => c.cidn == '9876543210' && c.name == 'QA Saved Contact',
+        ),
+        'Saved contacts must survive a real Android process restart',
+      );
+      await qaTap(tester, qaKey('contacts-tab'));
+      await qaTap(tester, qaKey('contact-9876543210'));
+      await qaTap(tester, qaKey('delete-contact'));
+      await qaTap(tester, qaKey('confirm-action'));
+      qaCheck(
+        (await contacts.read()).isEmpty,
+        'Confirmed deletion must persist through Android secure storage',
+      );
+      debugPrint(
+        '[QA] Real Android contact restart and confirmed deletion passed.',
       );
 
       auth = await qaBoot(

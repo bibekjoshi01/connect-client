@@ -209,8 +209,8 @@ Future<bool> confirmAction(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: Text(
               'Cancel',
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
+              style: Theme.of(dialogContext).textTheme.bodyLarge?.copyWith(
+                color: Theme.of(dialogContext).colorScheme.primary,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -221,8 +221,8 @@ Future<bool> confirmAction(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               action,
-              style: Theme.of(context).textTheme.bodyLarge
-                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+              style: Theme.of(dialogContext).textTheme.bodyLarge
+                  ?.copyWith(color: Theme.of(dialogContext).colorScheme.error),
             ),
           ),
         ],

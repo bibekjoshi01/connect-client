@@ -4,8 +4,10 @@ import 'package:connect_mobile/auth/auth_controller.dart';
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
 import 'voice_fakes.dart';
+import 'contact_fakes.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,6 +23,7 @@ ConnectApp testApp(WidgetTester tester) {
     auth: auth,
     calls: calls,
     voice: fixtureVoice(calls, () => auth.session),
+    contactsStore: (_, _) => MemoryContactsStore(),
   );
 }
 
@@ -108,7 +111,9 @@ void main() {
         find.byKey(const ValueKey('continue-after-codes')),
       );
       expect(find.byKey(const ValueKey('dialer')), findsOneWidget);
-      await menu(tester, 'open-settings');
+      await menu(tester, 'more-tab');
+      expect(find.byKey(const ValueKey('preview-username')), findsNothing);
+      await tapVisible(tester, find.text('My CIDN'));
       expect(find.text('@alice_7'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -175,11 +180,18 @@ void main() {
   );
 
   testWidgets(
-    'keypad caps, deletes and clears; Home and Settings preserve input',
+    'centered keypad retains input across Contacts and More; back returns to Keypad',
     (tester) async {
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
       await enterAccount(tester);
+      final tabs = tester.widget<CupertinoTabBar>(find.byType(CupertinoTabBar));
+      expect(tabs.items.map((item) => item.label), [
+        'Contacts',
+        'Keypad',
+        'More',
+      ]);
+      expect(tabs.currentIndex, 1);
       await dial(tester, sampleCallId);
       await dial(tester, '0');
       expect(find.text('10/10'), findsOneWidget);
@@ -187,16 +199,15 @@ void main() {
         tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
         '0123456789',
       );
-      await tapVisible(tester, find.byKey(const ValueKey('home-tab')));
-      expect(find.byKey(const ValueKey('account-home')), findsOneWidget);
-      expect(find.text('@alice'), findsOneWidget);
-      expect(find.text(testCidn), findsOneWidget);
-      await menu(tester, 'open-settings');
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
+      expect(find.text('No Contacts Yet'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-tab')), findsNothing);
+      expect(find.byKey(const ValueKey('open-settings')), findsNothing);
+      await menu(tester, 'more-tab');
+      expect(find.byKey(const ValueKey('edit-profile')), findsOneWidget);
       await tapVisible(tester, find.byKey(const ValueKey('keypad-tab')));
       expect(find.text('10/10'), findsOneWidget);
-      await tapVisible(tester, find.byKey(const ValueKey('home-tab')));
+      await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('dialer')), findsOneWidget);
@@ -214,7 +225,7 @@ void main() {
     await tester.pumpWidget(testApp(tester));
     await tester.pumpAndSettle();
     await enterAccount(tester);
-    await menu(tester, 'open-settings');
+    await menu(tester, 'more-tab');
     await tapVisible(tester, find.byKey(const ValueKey('appearance')));
     await tapVisible(tester, find.byKey(const ValueKey('theme-light')));
     expect(
@@ -227,20 +238,23 @@ void main() {
       'new_name',
     );
     await tapVisible(tester, find.byKey(const ValueKey('submit-account')));
+    await tapVisible(tester, find.text('My CIDN'));
     expect(find.text('@new_name'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     for (final page in [
       'My CIDN',
-      'Notifications & sounds',
-      'Privacy & device',
-      'Help & feedback',
+      'Notifications & Sounds',
+      'Privacy & Device',
+      'Help & Feedback',
     ]) {
       await tapVisible(tester, find.text(page));
       expect(tester.takeException(), isNull);
       await tester.pageBack();
       await tester.pumpAndSettle();
     }
-    await tapVisible(tester, find.text('Notifications & sounds'));
-    expect(find.text('Ringtone & vibration'), findsOneWidget);
+    await tapVisible(tester, find.text('Notifications & Sounds'));
+    expect(find.text('Ringtone & Vibration'), findsOneWidget);
     expect(find.byType(SwitchListTile), findsNothing);
     expect(
       find.textContaining('Incoming push is not configured'),
@@ -250,7 +264,7 @@ void main() {
     await tester.pumpAndSettle();
     await tapVisible(tester, find.byKey(const ValueKey('logout')));
     await tapVisible(tester, find.text('Cancel'));
-    expect(find.text('@new_name'), findsOneWidget);
+    expect(find.byKey(const ValueKey('edit-profile')), findsOneWidget);
     await tapVisible(tester, find.byKey(const ValueKey('logout')));
     await tapVisible(tester, find.byKey(const ValueKey('confirm-action')));
     expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
@@ -273,7 +287,8 @@ void main() {
       tester,
       find.byKey(const ValueKey('continue-after-codes')),
     );
-    await menu(tester, 'open-settings');
+    await menu(tester, 'more-tab');
+    await tapVisible(tester, find.text('My CIDN'));
     expect(find.text('@alice'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -292,21 +307,21 @@ void main() {
       await tester.pumpAndSettle();
       await enterAccount(tester);
       expect(tester.takeException(), isNull);
-      await tapVisible(tester, find.byKey(const ValueKey('home-tab')));
+      await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
       expect(tester.takeException(), isNull);
       await tapVisible(tester, find.byKey(const ValueKey('keypad-tab')));
       await dial(tester, peerCidn);
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       await tapVisible(tester, find.byKey(const ValueKey('end-call')));
       await tapVisible(tester, find.byKey(const ValueKey('close-call')));
-      await menu(tester, 'open-settings');
+      await menu(tester, 'more-tab');
       await tapVisible(tester, find.byKey(const ValueKey('appearance')));
       await tapVisible(tester, find.byKey(const ValueKey('theme-light')));
       for (final page in [
         'My CIDN',
-        'Notifications & sounds',
-        'Privacy & device',
-        'Help & feedback',
+        'Notifications & Sounds',
+        'Privacy & Device',
+        'Help & Feedback',
       ]) {
         await tapVisible(tester, find.text(page));
         expect(tester.takeException(), isNull);

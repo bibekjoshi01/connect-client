@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
 import 'voice_fakes.dart';
+import 'contact_fakes.dart';
 
 void resumeApp(WidgetTester tester) {
   if (tester.binding.lifecycleState == AppLifecycleState.paused) {
@@ -54,6 +55,7 @@ boot(
         audio: audio,
         media: media,
       ),
+      contactsStore: (_, _) => MemoryContactsStore(),
     ),
   );
   await tester.pumpAndSettle();
@@ -72,7 +74,7 @@ void main() {
     'incoming call appears over settings and waits for server accept/end',
     (tester) async {
       final (calls, socket, _, _) = await boot(tester);
-      await tap(tester, 'open-settings');
+      await tap(tester, 'more-tab');
       socket.event(
         SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
       );
@@ -128,7 +130,7 @@ void main() {
       await tap(tester, 'close-call');
       expect(find.byType(CallScreen), findsNothing);
       expect(calls.call, isNull);
-      expect(find.text('@alice'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edit-profile')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

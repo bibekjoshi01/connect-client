@@ -77,9 +77,9 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
     AccountAction.login => 'Log in',
     AccountAction.register => 'Create account',
     AccountAction.recover => 'Recover account',
-    AccountAction.rename => 'Edit username',
-    AccountAction.password => 'Change password',
-    AccountAction.codes => 'Replace recovery codes',
+    AccountAction.rename => 'Edit Username',
+    AccountAction.password => 'Change Password',
+    AccountAction.codes => 'Replace Recovery Codes',
   };
 
   @override

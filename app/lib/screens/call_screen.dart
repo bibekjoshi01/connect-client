@@ -6,18 +6,26 @@ import 'package:flutter/material.dart';
 import '../calling/call_controller.dart';
 import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
+import '../contacts/contacts.dart';
 import '../ui/app_theme.dart';
 
 class CallScreen extends StatelessWidget {
-  const CallScreen({super.key, required this.calls, required this.voice});
+  const CallScreen({
+    super.key,
+    required this.calls,
+    required this.voice,
+    this.contacts,
+  });
   final CallController calls;
   final VoiceController voice;
+  final ContactsController? contacts;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([calls, voice]),
+    listenable: Listenable.merge([calls, voice, ?contacts]),
     builder: (context, _) {
       final call = calls.call;
+      final savedName = call == null ? null : contacts?.nameFor(call.peerCidn);
       final done = call == null || call.ended;
       final incoming =
           call?.incoming == true && call?.phase == CallPhase.ringing;
@@ -66,15 +74,25 @@ class CallScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 24),
                             Text(
-                              call?.peerUsername.isNotEmpty == true
-                                  ? '@${call!.peerUsername}'
-                                  : call?.peerCidn ?? 'Connect',
+                              savedName ??
+                                  (call?.peerUsername.isNotEmpty == true
+                                      ? '@${call!.peerUsername}'
+                                      : call?.peerCidn ?? 'Connect'),
                               key: const ValueKey('call-peer'),
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.headlineLarge
                                   ?.copyWith(color: Colors.white),
                             ),
-                            if (call?.peerUsername.isNotEmpty == true) ...[
+                            if (savedName != null &&
+                                call?.peerUsername.isNotEmpty == true) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                '@${call!.peerUsername}',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                            ],
+                            if (savedName != null ||
+                                call?.peerUsername.isNotEmpty == true) ...[
                               const SizedBox(height: 8),
                               Text(
                                 call!.peerCidn,
@@ -158,7 +176,7 @@ class CallScreen extends StatelessWidget {
                               ? FilledButton(
                                   key: const ValueKey('close-call'),
                                   onPressed: () => Navigator.of(context).pop(),
-                                  child: const Text('Back to keypad'),
+                                  child: const Text('Done'),
                                 )
                               : Wrap(
                                   alignment: WrapAlignment.center,

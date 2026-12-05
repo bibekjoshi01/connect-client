@@ -24,10 +24,16 @@ mutation retries exist. Late profile results cannot overwrite a newer auth mutat
 A failed secure-storage write keeps the current session and signup codes in memory
 and warns that login will be needed after restart; there is no plaintext fallback.
 
-Signed-in navigation has Keypad and Home bottom tabs plus a settings button. Keypad
-is the initial tab and retains its input across tab changes. Home displays the real
-account username and CIDN. Favorites, recents, contacts, contact editing and blocking
-are not part of the app. Dialer input stays in memory and resets on restart/logout. Android owns notification settings. Call controls use the signaling server. CIDNs throughout the UI are ten-digit strings.
+Signed-in navigation has Contacts, Keypad and More bottom tabs. Keypad is centered,
+opens by default and retains its input across tab changes. More contains account
+and preference actions; My CIDN displays the real username and CIDN. Contacts support
+add/edit/delete, search by name/CIDN and calling. `app/lib/contacts` stores up to
+1,000 contacts securely, scoped to API origin and account ID, with no device-address-book
+permission or server sync. Failed reads block writes; failed writes preserve saved
+data. Local contact names are separate from server usernames; in-app call screens
+show both when available. Favorites, recents and blocking are not implemented.
+Dialer input stays in memory and resets on restart/logout. Android owns notification
+settings. Call controls use the signaling server. CIDNs are ten-digit strings.
 Microphone capture/playback requires explicit local call acceptance and permission. Android Telecom and a foreground call service keep established calls alive while locked/backgrounded. Incoming call notifications use expiring FCM hints. Native code
 must remain independent of account storage. Retain the bundled Inter font license.
 
@@ -83,7 +89,7 @@ focus/screenshot/clipboard flags, never clipboard contents. Test diagnostics red
 tokens, generated secrets and recovery codes before writing private ignored logs.
 
 The live suite covers signup/password screening, code acknowledgement/copy,
-Home/Keypad navigation, clipboard input, local settings, username changes, logout,
+Contacts/Keypad/More navigation, clipboard input, local settings, username changes, logout,
 recovery/replay, password changes and independent-client session replacement.
 It verifies actual encrypted preferences and restores the same token after an
 explicit Android process stop. Offline startup uses an unreachable local test
@@ -214,7 +220,7 @@ account credentials. OS Force stop and manufacturer battery rules remain limits.
 The release build reads ignored `app/android/app/google-services.json` and
 `app/android/key.properties`; it refuses missing deployment configuration. The
 server service-account key never belongs here. Debug without Firebase supports
-foreground receiving only. Notifications & sounds opens real Android controls;
+foreground receiving only. More → Notifications & Sounds opens real Android controls;
 no preview notification toggles are retained.
 
 References reviewed for architecture (no upstream calling code copied):

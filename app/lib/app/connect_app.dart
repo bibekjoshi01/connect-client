@@ -11,9 +11,10 @@ import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
 import '../calling/signaling_transport.dart';
 import '../screens/call_screen.dart';
-import '../screens/home_screen.dart';
+import '../contacts/contacts.dart';
+import '../screens/contacts_screen.dart';
 import '../screens/new_call_screen.dart';
-import '../screens/profile_screen.dart';
+import '../screens/more_screen.dart';
 import '../auth/auth_api.dart';
 import '../auth/auth_controller.dart';
 import '../auth/session_store.dart';
@@ -23,7 +24,13 @@ import '../ui/app_theme.dart';
 import '../ui/components.dart';
 
 class ConnectApp extends StatefulWidget {
-  const ConnectApp({super.key, this.auth, this.calls, this.voice});
+  const ConnectApp({
+    super.key,
+    this.auth,
+    this.calls,
+    this.voice,
+    this.contactsStore,
+  });
 
   /// The app owns and disposes this controller, including injected instances.
   final AuthController? auth;
@@ -31,6 +38,7 @@ class ConnectApp extends StatefulWidget {
   /// The app owns and disposes the calling controller too.
   final CallController? calls;
   final VoiceController? voice;
+  final ContactsStoreFactory? contactsStore;
   @override
   State<ConnectApp> createState() => _ConnectAppState();
 }
@@ -47,6 +55,8 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   Timer? _validation;
   String? _lastToken;
   bool _hadCodes = false;
+  ContactsController? _contacts;
+  String? _contactsAccount;
 
   @override
   void initState() {
@@ -116,7 +126,11 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
           navigator
               .push<void>(
                 MaterialPageRoute(
-                  builder: (_) => CallScreen(calls: _calls, voice: _voice),
+                  builder: (_) => CallScreen(
+                    calls: _calls,
+                    voice: _voice,
+                    contacts: _contacts,
+                  ),
                 ),
               )
               .then((_) {
@@ -133,6 +147,20 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     if (!mounted) return;
     final token = _auth.session?.token;
     final codes = _auth.pendingCodes != null;
+    final account = _auth.initializing || codes
+        ? null
+        : _auth.session?.profile.accountId;
+    if (_contactsAccount != account) {
+      _contacts?.dispose();
+      _contactsAccount = account;
+      _contacts = account == null
+          ? null
+          : ContactsController(
+              widget.contactsStore?.call(_auth.api.origin, account) ??
+                  SecureContactsStore(_auth.api.origin, account),
+            );
+      if (_contacts != null) unawaited(_contacts!.load());
+    }
     _calls.setSession(_auth.initializing || codes ? null : _auth.session);
     unawaited(
       _platform.session(
@@ -188,6 +216,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     _calls.dispose();
     _auth.removeListener(_changed);
     _auth.dispose();
+    _contacts?.dispose();
     super.dispose();
   }
 
@@ -226,6 +255,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       platform: _platform,
       username: session.profile.username,
       cidn: session.profile.cidn,
+      contacts: _contacts!,
       themeMode: _themeMode,
       onEditProfile: () async {
         await Navigator.of(context).push<void>(
@@ -264,6 +294,7 @@ class _AppHome extends StatefulWidget {
     super.key,
     required this.username,
     required this.cidn,
+    required this.contacts,
     required this.auth,
     required this.calls,
     required this.voice,
@@ -275,6 +306,7 @@ class _AppHome extends StatefulWidget {
   });
   final String username;
   final String cidn;
+  final ContactsController contacts;
   final AuthController auth;
   final CallController calls;
   final VoiceController voice;
@@ -293,6 +325,7 @@ class _AppHomeState extends State<_AppHome> {
   void initState() {
     super.initState();
     widget.platform.addListener(_incomingChanged);
+    widget.contacts.addListener(_incomingChanged);
     unawaited(_refreshNotifications());
   }
 
@@ -303,6 +336,7 @@ class _AppHomeState extends State<_AppHome> {
   @override
   void dispose() {
     widget.platform.removeListener(_incomingChanged);
+    widget.contacts.removeListener(_incomingChanged);
     super.dispose();
   }
 
@@ -324,41 +358,36 @@ class _AppHomeState extends State<_AppHome> {
     }
   }
 
-  int _selectedPage = 0;
-
-  void _settings() => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => _SettingsRoute(
-        username: widget.username,
-        cidn: widget.cidn,
-        auth: widget.auth,
-        themeMode: widget.themeMode,
-        platform: widget.platform,
-        onEditProfile: widget.onEditProfile,
-        onThemeChanged: widget.onThemeChanged,
-        onLogout: widget.onLogout,
-      ),
-    ),
-  );
+  int _selectedPage = 1;
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: _selectedPage == 0,
+    canPop: _selectedPage == 1,
     onPopInvokedWithResult: (didPop, _) {
-      if (!didPop && _selectedPage != 0) setState(() => _selectedPage = 0);
+      if (!didPop && _selectedPage != 1) setState(() => _selectedPage = 1);
     },
     child: Scaffold(
-      appBar: AppBar(
-        actions: [
-          IconButton(
-            key: const ValueKey('open-settings'),
-            tooltip: 'Settings',
-            icon: const Icon(CupertinoIcons.person_crop_circle),
-            onPressed: _settings,
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
+      appBar: _selectedPage == 1
+          ? null
+          : AppBar(
+              title: Text(_selectedPage == 0 ? 'Contacts' : 'More'),
+              actions: _selectedPage != 0
+                  ? null
+                  : [
+                      IconButton(
+                        key: const ValueKey('add-contact'),
+                        tooltip: 'Add Contact',
+                        icon: const Icon(CupertinoIcons.person_badge_plus),
+                        onPressed:
+                            widget.contacts.loading ||
+                                widget.contacts.busy ||
+                                widget.contacts.error != null
+                            ? null
+                            : () => editContact(context, widget.contacts),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+            ),
       body: SafeArea(
         child: Column(
           children: [
@@ -425,12 +454,27 @@ class _AppHomeState extends State<_AppHome> {
               child: IndexedStack(
                 index: _selectedPage,
                 children: [
+                  ContactsScreen(
+                    contacts: widget.contacts,
+                    onCall: (cidn) => unawaited(widget.voice.dial(cidn)),
+                  ),
                   NewCallScreen(
                     key: const ValueKey('dialer'),
                     embedded: true,
                     onDial: (cidn) => unawaited(widget.voice.dial(cidn)),
+                    onSaveContact: (cidn) =>
+                        editContact(context, widget.contacts, cidn: cidn),
                   ),
-                  HomeScreen(username: widget.username, cidn: widget.cidn),
+                  MoreScreen(
+                    username: widget.username,
+                    cidn: widget.cidn,
+                    auth: widget.auth,
+                    themeMode: widget.themeMode,
+                    platform: widget.platform,
+                    onEditProfile: () => unawaited(widget.onEditProfile()),
+                    onThemeChanged: widget.onThemeChanged,
+                    onLogout: widget.onLogout,
+                  ),
                 ],
               ),
             ),
@@ -456,72 +500,27 @@ class _AppHomeState extends State<_AppHome> {
           items: const [
             BottomNavigationBarItem(
               icon: Icon(
+                CupertinoIcons.person_2_fill,
+                key: ValueKey('contacts-tab'),
+              ),
+              label: 'Contacts',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(
                 CupertinoIcons.circle_grid_3x3_fill,
                 key: ValueKey('keypad-tab'),
               ),
               label: 'Keypad',
             ),
             BottomNavigationBarItem(
-              icon: Icon(CupertinoIcons.house_fill, key: ValueKey('home-tab')),
-              label: 'Home',
+              icon: Icon(
+                CupertinoIcons.person_crop_circle,
+                key: ValueKey('more-tab'),
+              ),
+              label: 'More',
             ),
           ],
         ),
-      ),
-    ),
-  );
-}
-
-// A route keeps settings synchronized while the app theme rebuilds above it.
-class _SettingsRoute extends StatefulWidget {
-  const _SettingsRoute({
-    required this.username,
-    required this.cidn,
-    required this.auth,
-    required this.themeMode,
-    required this.platform,
-    required this.onEditProfile,
-    required this.onThemeChanged,
-    required this.onLogout,
-  });
-  final String username;
-  final String cidn;
-  final AuthController auth;
-  final ThemeMode themeMode;
-  final CallPlatform platform;
-  final Future<String?> Function() onEditProfile;
-  final ValueChanged<ThemeMode> onThemeChanged;
-  final VoidCallback onLogout;
-  @override
-  State<_SettingsRoute> createState() => _SettingsRouteState();
-}
-
-class _SettingsRouteState extends State<_SettingsRoute> {
-  late ThemeMode _mode = widget.themeMode;
-  late String _name = widget.username;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-    appBar: AppBar(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('Settings'),
-    ),
-    body: SafeArea(
-      child: ProfileScreen(
-        username: _name,
-        cidn: widget.cidn,
-        auth: widget.auth,
-        themeMode: _mode,
-        platform: widget.platform,
-        onEditProfile: () async {
-          final name = await widget.onEditProfile();
-          if (name != null && mounted) setState(() => _name = name);
-        },
-        onThemeChanged: (mode) {
-          setState(() => _mode = mode);
-          widget.onThemeChanged(mode);
-        },
-        onLogout: widget.onLogout,
       ),
     ),
   );
