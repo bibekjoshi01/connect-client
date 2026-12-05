@@ -292,7 +292,18 @@ class _AppHomeState extends State<_AppHome> {
   @override
   void initState() {
     super.initState();
+    widget.platform.addListener(_incomingChanged);
     unawaited(_refreshNotifications());
+  }
+
+  void _incomingChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.platform.removeListener(_incomingChanged);
+    super.dispose();
   }
 
   Future<void> _refreshNotifications() async {
@@ -351,6 +362,20 @@ class _AppHomeState extends State<_AppHome> {
       body: SafeArea(
         child: Column(
           children: [
+            if (widget.platform.enabled &&
+                widget.platform.registrationState ==
+                    PushRegistrationState.failed)
+              MaterialBanner(
+                content: const Text(
+                  'Incoming calls are not ready. Check your connection and retry.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: widget.platform.retryRegistration,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
             if (_needsNotifications)
               MaterialBanner(
                 content: const Text('Enable notifications for incoming calls.'),

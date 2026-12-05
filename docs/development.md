@@ -239,3 +239,25 @@ Ending call waits only for server confirmation. An unknown command outcome close
 the transport instead of replaying a mutation. Native notification hang-up works
 without waiting for Dart to respond. Normal call ending is distinct from native
 failure, so it cannot accidentally trigger recovery or an audio error.
+
+## Background receiving reliability
+
+FCM notification presentation completes inside the messaging callback's lifetime.
+A bounded native handoff waits for the main-thread notification task; timeout
+cancels queued work. Cold notification rendering never boots Flutter, opens a
+socket or captures audio. Fixed local outcome counters distinguish displayed,
+expired, blocked and failed presentation without retaining payloads or identities.
+`make android-check` runs callback lifetime, timeout and failure tests plus app lint.
+
+Push registration serializes writes across address rotation, retries idempotent
+registration failures with bounded backoff (at most five automatic attempts), and
+cancels retries on logout/disposal. Readiness reflects successful backend
+registration, rather than only the presence of Firebase build resources. Explicit
+Retry can restart failed setup. Token changes still revalidate the session; no
+credential mutation or call-control mutation is retried.
+
+Android's stopped state after Settings → Force stop intentionally blocks delivery
+until user interaction reopens the app. Provider-accepted push counters are not a
+handset-delivery receipt. Test ordinary background/locked-screen operation separately.
+References: [FCM callback lifecycle](https://firebase.google.com/docs/cloud-messaging/android-message-priority),
+[Android stopped state](https://developer.android.com/about/versions/15/behavior-changes-all).

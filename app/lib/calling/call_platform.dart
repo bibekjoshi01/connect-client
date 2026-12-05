@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import 'dart:io';
 
@@ -12,11 +13,34 @@ import 'voice_controller.dart';
 
 /// Android owns OS call presentation. Push actions are hints; only a matching
 /// authenticated ringing snapshot can turn a notification Answer into consent.
-class CallPlatform {
-  CallPlatform({MethodChannel? channel, bool? enabled})
-    : _channel = channel ?? const MethodChannel('connect/call_system'),
-      enabled = enabled ?? Platform.isAndroid;
+enum PushRegistrationState {
+  unavailable,
+  signedOut,
+  registering,
+  ready,
+  failed,
+}
+
+class CallPlatform extends ChangeNotifier {
+  CallPlatform({
+    MethodChannel? channel,
+    bool? enabled,
+    this.retryDelay = const Duration(seconds: 2),
+  }) : _channel = channel ?? const MethodChannel('connect/call_system'),
+       enabled = enabled ?? Platform.isAndroid;
   final bool enabled;
+  final Duration retryDelay;
+  PushRegistrationState registrationState = PushRegistrationState.signedOut;
+  String? registrationError;
+  Timer? _retry;
+  int _retryCount = 0;
+  bool _syncing = false;
+  void _registrationState(PushRegistrationState state, [String? error]) {
+    registrationState = state;
+    registrationError = error;
+    if (!_disposed) notifyListeners();
+  }
+
   final MethodChannel _channel;
   CallController? _calls;
   VoiceController? _voice;
@@ -25,7 +49,6 @@ class CallPlatform {
   String? _lastUpdate, _token, _presented;
   AccountSession? _session;
   AuthApi? _api;
-  int? _syncEpoch;
   Timer? _registrationTimer;
   Completer<String?>? _registration;
   void Function(bool)? onForeground;
@@ -163,7 +186,9 @@ class CallPlatform {
   void _invalidateRegistration() {
     _epoch++;
     _registered = null;
-    _syncEpoch = null;
+    _retry?.cancel();
+    _retry = null;
+    _retryCount = 0;
     _registrationTimer?.cancel();
     _registrationTimer = null;
     final pending = _registration;
@@ -192,15 +217,21 @@ class CallPlatform {
         _pending = null;
         _endPresentation();
         unawaited(_quiet(() => _channel.invokeMethod<void>('verifiedIdle')));
+        _registrationState(PushRegistrationState.signedOut);
       }
     }
+    // Serialize writes even across token rotation. A delayed older PUT must not
+    // overwrite a newer device address on the same live account session.
     if (current == null ||
         _registered == current.token ||
-        _syncEpoch == _epoch) {
+        _syncing ||
+        _retry != null ||
+        _retryCount >= 5) {
       return;
     }
     final epoch = _epoch;
-    _syncEpoch = epoch;
+    _syncing = true;
+    _registrationState(PushRegistrationState.registering);
     final reply = Completer<String?>();
     _registration = reply;
     _registrationTimer = Timer(const Duration(seconds: 10), () {
@@ -216,18 +247,92 @@ class CallPlatform {
     }());
     try {
       final push = await reply.future;
-      if (_disposed || epoch != _epoch || push == null || push.isEmpty) return;
-      await api.registerPush(current.token, push);
-      if (!_disposed && epoch == _epoch) _registered = current.token;
-    } catch (_) {
-      // Retry only idempotent registration on the next foreground/session check.
-    } finally {
-      if (epoch == _epoch) {
-        _registrationTimer?.cancel();
-        _registrationTimer = null;
-        _registration = null;
-        _syncEpoch = null;
+      if (_disposed || epoch != _epoch) return;
+      if (push == null || push.isEmpty) {
+        final flags = await _channel.invokeMapMethod<String, bool>(
+          'capabilities',
+        );
+        if (_disposed || epoch != _epoch) return;
+        if (flags?['push'] == false) {
+          _registrationState(
+            PushRegistrationState.unavailable,
+            'configuration',
+          );
+          return;
+        }
+        throw const AuthFailure('push_unavailable');
       }
+      await api.registerPush(current.token, push);
+      if (!_disposed && epoch == _epoch) {
+        _registered = current.token;
+        _retryCount = 0;
+        _registrationState(PushRegistrationState.ready);
+      }
+    } catch (error) {
+      if (!_disposed && epoch == _epoch) {
+        final code =
+            error is AuthFailure &&
+                {
+                  'unauthorized',
+                  'network',
+                  'timeout',
+                  'rate_limited',
+                }.contains(error.code)
+            ? error.code
+            : 'unavailable';
+        _registrationState(PushRegistrationState.failed, code);
+        if (code != 'unauthorized') {
+          _retryCount++;
+          if (_retryCount < 5) {
+            final seconds = error is AuthFailure && error.retryAfter != null
+                ? error.retryAfter!
+                : 0;
+            final delay = Duration(
+              milliseconds:
+                  (retryDelay.inMilliseconds * (1 << (_retryCount - 1))).clamp(
+                    1,
+                    30000,
+                  ),
+            );
+            _retry = Timer(
+              seconds > 0 ? Duration(seconds: seconds) : delay,
+              () {
+                _retry = null;
+                if (!_disposed &&
+                    epoch == _epoch &&
+                    _session != null &&
+                    _api != null) {
+                  unawaited(session(_session, _api!));
+                }
+              },
+            );
+          }
+        }
+      }
+    } finally {
+      _registrationTimer?.cancel();
+      _registrationTimer = null;
+      _registration = null;
+      _syncing = false;
+      if (!_disposed && epoch != _epoch && _session != null && _api != null) {
+        unawaited(session(_session, _api!));
+      }
+    }
+  }
+
+  Future<void> retryRegistration() async {
+    if (_disposed || !enabled || _session == null || _api == null) return;
+    _invalidateRegistration();
+    await session(_session, _api!);
+  }
+
+  Future<Map<String, int>> deliveryDiagnostics() async {
+    if (!enabled) return {};
+    try {
+      return await _channel.invokeMapMethod<String, int>('pushDiagnostics') ??
+          {};
+    } catch (_) {
+      return {};
     }
   }
 
@@ -245,7 +350,13 @@ class CallPlatform {
     if (!enabled) return {};
     try {
       final map = await _channel.invokeMapMethod<String, bool>('capabilities');
-      return map ?? {};
+      return {
+        ...?map,
+        'registered': registrationState == PushRegistrationState.ready,
+        'registering': registrationState == PushRegistrationState.registering,
+        'registration_failed':
+            registrationState == PushRegistrationState.failed,
+      };
     } catch (_) {
       return {};
     }
@@ -261,6 +372,7 @@ class CallPlatform {
     } catch (_) {}
   }
 
+  @override
   void dispose() {
     _endPresentation();
     _disposed = true;
@@ -268,5 +380,6 @@ class CallPlatform {
     _pending = null;
     _token = null;
     if (enabled) _channel.setMethodCallHandler(null);
+    super.dispose();
   }
 }

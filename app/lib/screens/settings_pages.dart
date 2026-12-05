@@ -92,16 +92,23 @@ class _PreferencesScreenState extends State<PreferencesScreen>
     with WidgetsBindingObserver {
   Map<String, bool> _flags = {};
   bool _busy = false;
+  Map<String, int> _delivery = {};
+  void _registrationChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.platform.addListener(_registrationChanged);
     _refresh();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.platform.removeListener(_registrationChanged);
     super.dispose();
   }
 
@@ -112,7 +119,13 @@ class _PreferencesScreenState extends State<PreferencesScreen>
 
   Future<void> _refresh() async {
     final flags = await widget.platform.capabilities();
-    if (mounted) setState(() => _flags = flags);
+    final delivery = await widget.platform.deliveryDiagnostics();
+    if (mounted) {
+      setState(() {
+        _flags = flags;
+        _delivery = delivery;
+      });
+    }
   }
 
   Future<void> _enable() async {
@@ -191,9 +204,36 @@ class _PreferencesScreenState extends State<PreferencesScreen>
           const SectionLabel('Delivery'),
           SupportingText(
             _flags['push'] == true
-                ? 'Incoming push is configured. Calls require an internet connection and an active account session.'
+                ? (widget.platform.registrationState ==
+                          PushRegistrationState.ready
+                      ? 'This device is registered for incoming calls.'
+                      : widget.platform.registrationState ==
+                            PushRegistrationState.registering
+                      ? 'Preparing incoming calls…'
+                      : 'This device is not registered for incoming calls yet. Check your connection and retry.')
                 : 'Incoming push is not configured in this build. Add Firebase configuration when building for deployment.',
           ),
+          if (widget.platform.enabled)
+            TextButton(
+              key: const ValueKey('retry-push-registration'),
+              onPressed:
+                  widget.platform.registrationState ==
+                      PushRegistrationState.registering
+                  ? null
+                  : widget.platform.retryRegistration,
+              child: const Text('Retry incoming call setup'),
+            ),
+          if (_delivery.isNotEmpty)
+            ExpansionTile(
+              title: const Text('Delivery diagnostics'),
+              children: [
+                for (final entry in _delivery.entries)
+                  ListTile(
+                    title: Text(entry.key.replaceAll('_', ' ')),
+                    trailing: Text('${entry.value}'),
+                  ),
+              ],
+            ),
           const SizedBox(height: 20),
           const SupportingText(
             'Force stopping the app prevents incoming notifications until you open it again. Device battery restrictions and Do Not Disturb can silence calls. No calls are placed or answered without your action.',

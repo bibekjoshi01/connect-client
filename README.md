@@ -60,6 +60,7 @@ make deps         # Resolve locked Flutter dependencies
 make run          # Launch the Android app
 make apk          # Build the debug APK
 make app-check    # Dart formatting, analyzer and widget tests
+make android-check # Android unit tests and app lint
 make device-qa    # Live Android QA in a separate Connect QA install
 make native-test  # Build and run portable C++ tests
 make check        # Check and test both components
@@ -161,3 +162,11 @@ configuration; never backend `.env`, service-account JSON, TLS keys or database 
 Android Force stop blocks FCM until the app is opened again. Battery restrictions,
 Do Not Disturb and notification settings can silence incoming calls. Google Play
 publishing, if chosen, also requires its own policy and signing setup.
+
+Incoming call setup is shown in Settings → Notifications & sounds. A device is
+ready only after its address has been registered with the backend; temporary
+registration failures retry with bounded backoff and provide a Retry action.
+Delivery diagnostics show fixed local counters only, never account or device tokens.
+For background tests, open Connect once, press Home or swipe it from recents, then
+lock the phone. **Settings → Force stop** deliberately disables Android delivery
+until you open the app again; it is not a supported background-call test.

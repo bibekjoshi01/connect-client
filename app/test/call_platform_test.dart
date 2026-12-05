@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:connect_mobile/calling/call_platform.dart';
+import 'package:connect_mobile/auth/auth_api.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/screens/call_screen.dart';
@@ -13,9 +14,16 @@ import 'voice_fakes.dart';
 
 class PushApi extends FakeAuthApi {
   final registrations = <String>[];
+  int failures = 0;
+  Completer<void>? gate;
   @override
   Future<void> registerPush(String token, String address) async {
     registrations.add(address);
+    if (failures > 0) {
+      failures--;
+      throw const AuthFailure('network');
+    }
+    await gate?.future;
   }
 }
 
@@ -164,6 +172,117 @@ void main() {
       platform.dispose();
       voice.dispose();
       calls.dispose();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'failed registration is visible and retries with bounded backoff',
+    (tester) async {
+      final api = PushApi()..failures = 1;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'pushToken') return 'synthetic-retry-address';
+        return null;
+      });
+      final platform = CallPlatform(channel: channel, enabled: true);
+      await platform.session(testSession(), api);
+      expect(platform.registrationState, PushRegistrationState.failed);
+      expect(platform.registrationError, 'network');
+      await tester.pump(const Duration(seconds: 2));
+      expect(api.registrations.length, 2);
+      expect(platform.registrationState, PushRegistrationState.ready);
+      platform.dispose();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'token rotation serializes writes so an older address cannot overwrite the new one',
+    (tester) async {
+      final api = PushApi()..gate = Completer<void>();
+      var lookups = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'pushToken') {
+          return ++lookups == 1
+              ? 'synthetic-older-address'
+              : 'synthetic-newer-address';
+        }
+        return null;
+      });
+      final calls = offlineCalls();
+      final voice = fixtureVoice(calls, () => testSession());
+      final platform = CallPlatform(channel: channel, enabled: true)
+        ..bind(calls, voice);
+      final first = platform.session(testSession(), api);
+      await tester.pump();
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('pushTokenChanged'),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(lookups, 1);
+      expect(api.registrations, ['synthetic-older-address']);
+      api.gate!.complete();
+      await first;
+      await tester.pump();
+      expect(api.registrations, [
+        'synthetic-older-address',
+        'synthetic-newer-address',
+      ]);
+      expect(platform.registrationState, PushRegistrationState.ready);
+      platform.dispose();
+      voice.dispose();
+      calls.dispose();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'automatic retries stop after five failures and explicit retry can recover',
+    (tester) async {
+      final api = PushApi()..failures = 5;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'pushToken') return 'synthetic-bounded-address';
+        return null;
+      });
+      final platform = CallPlatform(
+        channel: channel,
+        enabled: true,
+        retryDelay: const Duration(milliseconds: 1),
+      );
+      await platform.session(testSession(), api);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(api.registrations.length, 5);
+      expect(platform.registrationState, PushRegistrationState.failed);
+      await platform.session(testSession(), api);
+      expect(api.registrations.length, 5);
+      await platform.retryRegistration();
+      expect(api.registrations.length, 6);
+      expect(platform.registrationState, PushRegistrationState.ready);
+      platform.dispose();
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         channel,
         null,
