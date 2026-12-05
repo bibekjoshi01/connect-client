@@ -231,7 +231,7 @@ class CallController extends ChangeNotifier {
     if (_disposed) return;
     final error = cidnError(cidn);
     if (error != null || cidn == _session?.profile.cidn) {
-      _message = error ?? 'You cannot call your own CIDN.';
+      _message = error ?? 'You can’t call yourself. Enter someone else’s CIDN.';
       _emit();
       return;
     }

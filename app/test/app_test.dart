@@ -159,7 +159,10 @@ void main() {
       clipboard = '  ${sampleCallId.toUpperCase()}  ';
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
-      expect(find.text('You cannot call your own CIDN.'), findsOneWidget);
+      expect(
+        find.text('You can’t call yourself. Enter someone else’s CIDN.'),
+        findsOneWidget,
+      );
       clipboard = '987-654-3210';
       await tapVisible(tester, find.byKey(const ValueKey('paste-call-id')));
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
