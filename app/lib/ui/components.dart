@@ -44,7 +44,7 @@ class SupportingText extends StatelessWidget {
 InputDecoration textFieldDecoration(
   BuildContext context, {
   required String label,
-  required String hint,
+  String? hint,
   String? helper,
   String? prefix,
 }) {

@@ -256,6 +256,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                                 ? 'Password'
                                 : 'Current password',
                             validator: currentPasswordError,
+                            showHint: widget.action != AccountAction.password,
                           ),
                           const SizedBox(height: 16),
                         ],
@@ -269,6 +270,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                                 : 'New password',
                             isNew: true,
                             validator: newPasswordError,
+                            showHint: widget.action != AccountAction.password,
                           ),
                           const SizedBox(height: 16),
                           PasswordField(
@@ -276,6 +278,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                             controller: _confirm,
                             enabled: !busy,
                             label: 'Confirm password',
+                            showHint: widget.action != AccountAction.password,
                             isNew: true,
                             validator: (value) =>
                                 value == _newPassword.text && value!.isNotEmpty
@@ -359,6 +362,7 @@ class PasswordField extends StatefulWidget {
     required this.validator,
     required this.enabled,
     this.isNew = false,
+    this.showHint = true,
   });
   final Key fieldKey;
   final TextEditingController controller;
@@ -366,6 +370,7 @@ class PasswordField extends StatefulWidget {
   final FormFieldValidator<String> validator;
   final bool enabled;
   final bool isNew;
+  final bool showHint;
   @override
   State<PasswordField> createState() => _PasswordFieldState();
 }
@@ -390,7 +395,9 @@ class _PasswordFieldState extends State<PasswordField> {
         textFieldDecoration(
           context,
           label: widget.label,
-          hint: widget.isNew
+          hint: !widget.showHint
+              ? null
+              : widget.isNew
               ? 'An uncommon password or passphrase'
               : 'Your password',
         ).copyWith(
