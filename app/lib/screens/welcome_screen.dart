@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/components.dart';
@@ -15,77 +14,64 @@ class WelcomeScreen extends StatelessWidget {
   final VoidCallback onRecover;
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, viewport) => SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: (viewport.maxHeight - 48).clamp(0, double.infinity),
+                minHeight: (viewport.maxHeight - 40).clamp(0, double.infinity),
               ),
               child: IntrinsicHeight(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Icon(
-                          CupertinoIcons.waveform,
-                          color: colors.primary,
-                          size: 23,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Connect',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 40),
                     const Spacer(),
-                    Center(
-                      child: Container(
-                        width: 120,
-                        height: 120,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(30),
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [Color(0xFF49A5FF), Color(0xFF007AFF)],
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: colors.primary.withValues(alpha: .14),
-                              blurRadius: 28,
-                              offset: const Offset(0, 12),
+                    SizedBox(
+                      height: 320,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          for (final (size, alpha) in [
+                            (320.0, .10),
+                            (250.0, .16),
+                            (180.0, .24),
+                          ])
+                            Container(
+                              width: size,
+                              height: size,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: colors.primary.withValues(
+                                    alpha: alpha,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ],
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.phone_fill,
-                          size: 52,
-                          color: Colors.white,
-                        ),
+                          const BrandMark(size: 100),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 44),
+                    const SizedBox(height: 30),
                     Text(
-                      'A little closer.\nOne call away.',
-                      style: Theme.of(context).textTheme.headlineLarge
-                          ?.copyWith(fontSize: 36),
+                      'Calls,\nbeautifully simple.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.headlineLarge?.copyWith(
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                    const SizedBox(height: 16),
-                    const SupportingText('Your account. Your permanent CIDN.'),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Keep your people close. No phone number needed.',
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: colors.onSurfaceVariant),
+                    const SizedBox(height: 14),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: SupportingText(
+                        'Your CIDN, your people and clear calls — all in one quiet place.',
+                        center: true,
+                      ),
                     ),
                     const SizedBox(height: 36),
                     const Spacer(),
@@ -94,13 +80,22 @@ class WelcomeScreen extends StatelessWidget {
                       onPressed: onStart,
                       child: const Text('Create account'),
                     ),
-                    TextButton(
+                    const SizedBox(height: 12),
+                    OutlinedButton(
                       key: const ValueKey('open-login'),
                       onPressed: onLogin,
-                      child: const Text('Log in'),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: colors.outlineVariant),
+                      ),
+                      child: const Text('I already have an account'),
                     ),
+                    const SizedBox(height: 4),
                     TextButton(
                       onPressed: onRecover,
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.onSurfaceVariant,
+                        textStyle: theme.textTheme.bodySmall,
+                      ),
                       child: const Text('Forgot CIDN or password?'),
                     ),
                   ],

@@ -1,6 +1,7 @@
 import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/contacts/contacts.dart';
+import 'package:connect_mobile/recents/recents.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,6 +27,7 @@ Future<FakeAuthApi> bootContacts(
       calls: calls,
       voice: fixtureVoice(calls, () => auth.session),
       contactsStore: (_, _) => store,
+      recentsStore: (_, _) => MemoryRecentsStore(),
     ),
   );
   await tester.pumpAndSettle();
@@ -40,6 +42,8 @@ void main() {
       final store = MemoryContactsStore();
       final api = await bootContacts(tester, store);
       await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
+      // The account's own card lives on Home, not in the contact list.
+      expect(find.textContaining('My card'), findsNothing);
       await tapVisible(tester, find.byKey(const ValueKey('add-contact')));
       await tapVisible(tester, find.byKey(const ValueKey('save-contact')));
       expect(find.text('Enter a contact name.'), findsOneWidget);
@@ -78,14 +82,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tapVisible(tester, find.byKey(ValueKey('contact-$peerCidn')));
+      await tapVisible(tester, find.byKey(const ValueKey('edit-contact')));
       await tester.enterText(
         find.byKey(const ValueKey('contact-name-field')),
         'Office',
       );
       await tapVisible(tester, find.byKey(const ValueKey('save-contact')));
-      expect(find.text('Office'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('contact-detail-name')))
+            .data,
+        'Office',
+      );
       expect(api.username, 'alice');
-      await tapVisible(tester, find.byKey(ValueKey('contact-$peerCidn')));
       await tapVisible(tester, find.byKey(const ValueKey('delete-contact')));
       await tapVisible(tester, find.text('Cancel'));
       expect(store.values.single.name, 'Office');
@@ -104,17 +113,20 @@ void main() {
         ..values = [const Contact(cidn: peerCidn, name: 'Work Friend')];
       await bootContacts(tester, store);
       await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
-      await tapVisible(tester, find.byKey(ValueKey('call-contact-$peerCidn')));
+      await tapVisible(tester, find.byKey(ValueKey('contact-$peerCidn')));
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('call-contact-detail')),
+      );
       expect(find.byKey(const ValueKey('call-peer')), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('call-peer'))).data,
         'Work Friend',
       );
-      expect(find.text('@bob'), findsOneWidget);
-      expect(find.text('987-654-3210'), findsOneWidget);
+      expect(find.text('@bob · 987-654-3210'), findsOneWidget);
       await tapVisible(tester, find.byKey(const ValueKey('end-call')));
       await tapVisible(tester, find.byKey(const ValueKey('close-call')));
-      expect(find.byKey(ValueKey('contact-$peerCidn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('contact-detail-name')), findsOneWidget);
     },
   );
 

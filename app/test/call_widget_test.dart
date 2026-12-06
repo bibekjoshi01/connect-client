@@ -4,6 +4,7 @@ import 'package:connect_mobile/calling/call_controller.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/calling/media_transport.dart';
 import 'package:connect_mobile/screens/call_screen.dart';
+import 'package:connect_mobile/recents/recents.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -56,6 +57,7 @@ boot(
         media: media,
       ),
       contactsStore: (_, _) => MemoryContactsStore(),
+      recentsStore: (_, _) => MemoryRecentsStore(),
     ),
   );
   await tester.pumpAndSettle();
@@ -74,7 +76,7 @@ void main() {
     'incoming call appears over settings and waits for server accept/end',
     (tester) async {
       final (calls, socket, _, _) = await boot(tester);
-      await tap(tester, 'more-tab');
+      await tap(tester, 'home-tab');
       socket.event(
         SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
       );

@@ -130,6 +130,10 @@ class CallSystem(private val app: ConnectApplication) {
     fun detach(value: Activity) {
         if (activity === value) {
             activity = null
+            // A request outlived by its activity never gets a result; answer it so
+            // Dart stops waiting and a later tap can show the dialog again.
+            notificationsPermission?.success(false)
+            notificationsPermission = null
             channel?.invokeMethod("foreground", false)
         }
     }

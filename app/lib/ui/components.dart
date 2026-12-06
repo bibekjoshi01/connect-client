@@ -1,12 +1,13 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+
+import 'app_theme.dart';
 
 /// Shared presentation only: no network, device credential or audio behavior.
 class PageContent extends StatelessWidget {
   const PageContent({
     super.key,
     required this.children,
-    this.padding = const EdgeInsets.fromLTRB(20, 20, 20, 32),
+    this.padding = const EdgeInsets.fromLTRB(16, 16, 16, 32),
   });
   final List<Widget> children;
   final EdgeInsetsGeometry padding;
@@ -15,7 +16,7 @@ class PageContent extends StatelessWidget {
   Widget build(BuildContext context) => Align(
     alignment: Alignment.topCenter,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 540),
+      constraints: const BoxConstraints(maxWidth: 560),
       child: SingleChildScrollView(
         padding: padding,
         child: Column(
@@ -36,7 +37,7 @@ class SupportingText extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     text,
     textAlign: center ? TextAlign.center : TextAlign.start,
-    style: Theme.of(context).textTheme.bodyLarge
+    style: Theme.of(context).textTheme.bodyMedium
         ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
   );
 }
@@ -49,30 +50,21 @@ InputDecoration textFieldDecoration(
   String? prefix,
 }) {
   final colors = Theme.of(context).colorScheme;
-  final border = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(12),
-    borderSide: BorderSide.none,
-  );
   return InputDecoration(
     floatingLabelBehavior: FloatingLabelBehavior.always,
-    labelStyle: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
+    labelStyle: Theme.of(context).textTheme.titleSmall
+        ?.copyWith(color: colors.onSurfaceVariant),
     labelText: label,
     hintText: hint,
     helperText: helper,
     helperMaxLines: 4,
     errorMaxLines: 4,
     prefixText: prefix,
-    filled: true,
-    fillColor: colors.surfaceContainerLowest,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-    border: border,
-    enabledBorder: border,
-    focusedBorder: border.copyWith(
-      borderSide: BorderSide(color: colors.primary, width: 2),
-    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
   );
 }
 
+/// Rounded grouped container from the Figma "Card" layer.
 class SurfaceCard extends StatelessWidget {
   const SurfaceCard({
     super.key,
@@ -85,43 +77,56 @@ class SurfaceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: Theme.of(context).colorScheme.surfaceContainerLow,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
     clipBehavior: Clip.antiAlias,
     child: Padding(padding: padding, child: child),
   );
 }
 
+String initialsFor(String name) {
+  final words = name
+      .replaceAll('@', '')
+      .trim()
+      .split(RegExp(r'[\s_.-]+'))
+      .where((word) => word.isNotEmpty)
+      .toList();
+  if (words.isEmpty) return '?';
+  final first = words.first.characters.first.toUpperCase();
+  return words.length == 1
+      ? first
+      : '$first${words.last.characters.first.toUpperCase()}';
+}
+
+/// Stable tint so a person keeps the same avatar color everywhere.
+int avatarTint(String seed) =>
+    seed.codeUnits.fold<int>(0, (sum, unit) => (sum * 31 + unit) & 0x7fffffff);
+
 class PersonAvatar extends StatelessWidget {
-  const PersonAvatar(this.name, {super.key, this.radius = 25, this.tint = 0});
+  const PersonAvatar(this.name, {super.key, this.radius = 22, this.tint});
   final String name;
   final double radius;
-  final int tint;
+  final int? tint;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    const tones = [
-      Color(0xFFDFEDE4),
-      Color(0xFFF0E7D9),
-      Color(0xFFE7E4F1),
-      Color(0xFFDDEAF1),
-    ];
-    const darkTones = [
-      Color(0xFF075A37),
-      Color(0xFF793953),
-      Color(0xFF56446F),
-      Color(0xFF365C7D),
-    ];
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: dark
-          ? darkTones[tint % darkTones.length]
-          : tones[tint % tones.length],
-      foregroundColor: Theme.of(context).colorScheme.onSurface,
-      child: Text(
-        name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase(),
-        textScaler: TextScaler.noScaling,
-        style: TextStyle(fontSize: radius * .8, fontWeight: FontWeight.w400),
+    final (background, foreground) = AppTheme.avatarColors(
+      context,
+      tint ?? avatarTint(name),
+    );
+    return ExcludeSemantics(
+      child: CircleAvatar(
+        radius: radius,
+        backgroundColor: background,
+        foregroundColor: foreground,
+        child: Text(
+          initialsFor(name),
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(
+            fontSize: radius * .78,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -.3,
+          ),
+        ),
       ),
     );
   }
@@ -132,14 +137,11 @@ class SectionLabel extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 24, bottom: 12),
+    padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
     child: Text(
       text.toUpperCase(),
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        letterSpacing: .15,
-        fontWeight: FontWeight.w400,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+      style: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     ),
   );
 }
@@ -151,20 +153,20 @@ void showFeedback(BuildContext context, String text) {
   );
 }
 
-/// Shared spacing keeps large titles and search fields aligned across tabs.
+/// Shared spacing keeps titles aligned across pages.
 class PageHeading extends StatelessWidget {
   const PageHeading(this.title, {super.key, this.subtitle});
   final String title;
   final String? subtitle;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 4, bottom: 16),
+    padding: const EdgeInsets.only(top: 4, bottom: 20),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Theme.of(context).textTheme.headlineLarge),
+        Text(title, style: Theme.of(context).textTheme.headlineMedium),
         if (subtitle != null) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
             subtitle!,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -177,20 +179,35 @@ class PageHeading extends StatelessWidget {
   );
 }
 
-class SettingsIcon extends StatelessWidget {
-  const SettingsIcon(this.icon, {super.key, required this.color});
-  final IconData icon;
-  final Color color;
+/// Waveform brand mark on an accent tile.
+class BrandMark extends StatelessWidget {
+  const BrandMark({super.key, this.size = 100});
+  final double size;
   @override
-  Widget build(BuildContext context) => Container(
-    width: 30,
-    height: 30,
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(7),
-    ),
-    child: Icon(icon, color: Colors.white, size: 19),
-  );
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: colors.primary,
+        borderRadius: BorderRadius.circular(size * .32),
+        boxShadow: [
+          BoxShadow(
+            color: colors.primary.withValues(alpha: .35),
+            blurRadius: 40,
+            spreadRadius: -8,
+            offset: const Offset(0, 18),
+          ),
+        ],
+      ),
+      child: Icon(
+        Icons.graphic_eq_rounded,
+        size: size * .5,
+        color: Colors.white,
+      ),
+    );
+  }
 }
 
 Future<bool> confirmAction(
@@ -199,33 +216,147 @@ Future<bool> confirmAction(
   required String message,
   required String action,
 }) async =>
-    await showCupertinoDialog<bool>(
+    await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(title),
         content: Text(message),
         actions: [
-          CupertinoDialogAction(
+          TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              'Cancel',
-              style: Theme.of(dialogContext).textTheme.bodyLarge?.copyWith(
-                color: Theme.of(dialogContext).colorScheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            child: const Text('Cancel'),
           ),
-          CupertinoDialogAction(
+          TextButton(
             key: const ValueKey('confirm-action'),
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              action,
-              style: Theme.of(dialogContext).textTheme.bodyLarge
-                  ?.copyWith(color: Theme.of(dialogContext).colorScheme.error),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.error,
             ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(action),
           ),
         ],
       ),
     ) ??
     false;
+
+/// Figma "Search Bar": 56px pill on surface-2 with the account avatar.
+class AppSearchBar extends StatelessWidget {
+  const AppSearchBar({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.avatarName,
+    required this.onChanged,
+    this.onAvatar,
+    this.fieldKey,
+  });
+  final TextEditingController controller;
+  final String hint;
+  final String avatarName;
+  final ValueChanged<String> onChanged;
+  final VoidCallback? onAvatar;
+  final Key? fieldKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final pill = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(28),
+      borderSide: BorderSide.none,
+    );
+    return TextField(
+      key: fieldKey,
+      controller: controller,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: hint,
+        filled: true,
+        fillColor: colors.surfaceContainerHigh,
+        contentPadding: const EdgeInsets.symmetric(vertical: 17),
+        border: pill,
+        enabledBorder: pill,
+        focusedBorder: pill.copyWith(
+          borderSide: BorderSide(color: colors.primary, width: 1.5),
+        ),
+        prefixIcon: const Padding(
+          padding: EdgeInsets.only(left: 18, right: 12),
+          child: Icon(Icons.search_rounded, size: 22),
+        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 52),
+        suffixIcon: Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: controller.text.isNotEmpty
+              ? IconButton(
+                  tooltip: 'Clear search',
+                  onPressed: () {
+                    controller.clear();
+                    onChanged('');
+                  },
+                  icon: const Icon(Icons.close_rounded),
+                )
+              : Semantics(
+                  button: onAvatar != null,
+                  label: 'Account',
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onAvatar,
+                    child: PersonAvatar(avatarName, radius: 18),
+                  ),
+                ),
+        ),
+        suffixIconConstraints: const BoxConstraints(minHeight: 36),
+      ),
+    );
+  }
+}
+
+/// Rounded group card with inset dividers, as used throughout the Figma screens.
+class GroupCard extends StatelessWidget {
+  const GroupCard({super.key, required this.children, this.indent = 56});
+  final List<Widget> children;
+  final double indent;
+  @override
+  Widget build(BuildContext context) => SurfaceCard(
+    padding: EdgeInsets.zero,
+    child: Column(
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) Divider(indent: indent, height: 1),
+          children[i],
+        ],
+      ],
+    ),
+  );
+}
+
+String formatCallTime(DateTime at, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  final today = DateTime(current.year, current.month, current.day);
+  final day = DateTime(at.year, at.month, at.day);
+  final hour = at.hour % 12 == 0 ? 12 : at.hour % 12;
+  final time =
+      '$hour:${at.minute.toString().padLeft(2, '0')} ${at.hour < 12 ? 'AM' : 'PM'}';
+  final diff = today.difference(day).inDays;
+  if (diff == 0) return time;
+  if (diff == 1) return 'Yesterday';
+  if (diff < 7) {
+    return const [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ][at.weekday - 1];
+  }
+  return '${at.day}/${at.month}/${at.year}';
+}
+
+String formatTalkTime(int seconds) {
+  if (seconds < 60) return '$seconds sec';
+  final minutes = seconds ~/ 60;
+  if (minutes < 60) return '$minutes min';
+  return '${minutes ~/ 60} h ${minutes % 60} min';
+}

@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,11 +11,7 @@ class MyCallIdScreen extends StatelessWidget {
   final String cidn;
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-    appBar: AppBar(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('My CIDN'),
-    ),
+    appBar: AppBar(title: const Text('My CIDN')),
     body: SafeArea(
       child: PageContent(
         children: [
@@ -68,7 +63,7 @@ class MyCallIdScreen extends StatelessWidget {
                       }
                     }
                   },
-                  icon: const Icon(CupertinoIcons.doc_on_doc, size: 20),
+                  icon: const Icon(Icons.copy_rounded, size: 20),
                   label: const Text('Copy CIDN'),
                 ),
               ],
@@ -145,7 +140,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notifications & Sounds')),
+    appBar: AppBar(title: const Text('Notifications & sounds')),
     body: SafeArea(
       child: PageContent(
         children: [
@@ -158,7 +153,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(CupertinoIcons.bell),
+                  leading: const Icon(Icons.notifications_none_rounded),
                   title: const Text('Call Notifications'),
                   subtitle: Text(
                     _flags['notifications'] == true
@@ -184,7 +179,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                   subtitle: const Text(
                     'Change Incoming calls in Android notification settings',
                   ),
-                  trailing: const Icon(CupertinoIcons.chevron_right),
+                  trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: widget.platform.enabled
                       ? widget.platform.settings
                       : null,
@@ -196,7 +191,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                         ? 'Full-screen alerts allowed'
                         : 'Allow full-screen alerts in Android settings',
                   ),
-                  trailing: const Icon(CupertinoIcons.chevron_right),
+                  trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: widget.platform.enabled
                       ? widget.platform.fullScreenSettings
                       : null,
@@ -251,11 +246,7 @@ class HelpScreen extends StatelessWidget {
   const HelpScreen({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-    appBar: AppBar(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('Help & Feedback'),
-    ),
+    appBar: AppBar(title: const Text('Help & feedback')),
     body: SafeArea(
       child: PageContent(
         children: [
@@ -316,11 +307,7 @@ class PrivacyScreen extends StatelessWidget {
   const PrivacyScreen({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-    appBar: AppBar(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      title: const Text('Privacy & Device'),
-    ),
+    appBar: AppBar(title: const Text('Privacy & device')),
     body: const SafeArea(
       child: PageContent(
         children: [

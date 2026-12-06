@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 
 import '../calling/call_controller.dart';
 import '../calling/call_platform.dart';
@@ -14,7 +14,9 @@ import '../screens/call_screen.dart';
 import '../contacts/contacts.dart';
 import '../screens/contacts_screen.dart';
 import '../screens/new_call_screen.dart';
-import '../screens/more_screen.dart';
+import '../screens/home_screen.dart';
+import '../screens/recents_screen.dart';
+import '../recents/recents.dart';
 import '../auth/auth_api.dart';
 import '../auth/auth_controller.dart';
 import '../auth/session_store.dart';
@@ -30,6 +32,7 @@ class ConnectApp extends StatefulWidget {
     this.calls,
     this.voice,
     this.contactsStore,
+    this.recentsStore,
   });
 
   /// The app owns and disposes this controller, including injected instances.
@@ -39,6 +42,7 @@ class ConnectApp extends StatefulWidget {
   final CallController? calls;
   final VoiceController? voice;
   final ContactsStoreFactory? contactsStore;
+  final RecentsStoreFactory? recentsStore;
   @override
   State<ConnectApp> createState() => _ConnectAppState();
 }
@@ -56,7 +60,9 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   String? _lastToken;
   bool _hadCodes = false;
   ContactsController? _contacts;
+  RecentsController? _recents;
   String? _contactsAccount;
+  _TrackedCall? _tracked;
 
   @override
   void initState() {
@@ -113,6 +119,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       _calls.setForeground(false);
     }
     _platform.update();
+    _trackCall();
     if (_calls.call != null && !_callRouteVisible) {
       _callRouteVisible = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -143,6 +150,46 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     setState(() {});
   }
 
+  /// Records each finished call once, locally, for the Recents tab.
+  void _trackCall() {
+    final call = _calls.call;
+    final live = call != null && !call.ended;
+    final tracked = _tracked;
+    if (tracked != null &&
+        (!live ||
+            call.peerCidn != tracked.cidn ||
+            call.incoming != tracked.incoming)) {
+      _tracked = null;
+      final answeredAt = tracked.answeredAt;
+      unawaited(
+        _recents?.add(
+          CallRecord(
+            cidn: tracked.cidn,
+            username: tracked.username,
+            incoming: tracked.incoming,
+            answered: answeredAt != null,
+            at: tracked.startedAt,
+            seconds: answeredAt == null
+                ? 0
+                : DateTime.now().difference(answeredAt).inSeconds,
+          ),
+        ),
+      );
+    }
+    if (!live) return;
+    final current = _tracked ??= _TrackedCall(
+      cidn: call.peerCidn,
+      incoming: call.incoming,
+      startedAt: DateTime.now(),
+    );
+    if (call.peerUsername.isNotEmpty && call.peerUsername.length <= 64) {
+      current.username = call.peerUsername;
+    }
+    if (call.phase == CallPhase.accepted || call.phase == CallPhase.connected) {
+      current.answeredAt ??= DateTime.now();
+    }
+  }
+
   void _changed() {
     if (!mounted) return;
     final token = _auth.session?.token;
@@ -152,7 +199,16 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         : _auth.session?.profile.accountId;
     if (_contactsAccount != account) {
       _contacts?.dispose();
+      _recents?.dispose();
+      _tracked = null;
       _contactsAccount = account;
+      _recents = account == null
+          ? null
+          : RecentsController(
+              widget.recentsStore?.call(_auth.api.origin, account) ??
+                  SecureRecentsStore(_auth.api.origin, account),
+            );
+      if (_recents != null) unawaited(_recents!.load());
       _contacts = account == null
           ? null
           : ContactsController(
@@ -217,6 +273,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     _auth.removeListener(_changed);
     _auth.dispose();
     _contacts?.dispose();
+    _recents?.dispose();
     super.dispose();
   }
 
@@ -256,6 +313,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       username: session.profile.username,
       cidn: session.profile.cidn,
       contacts: _contacts!,
+      recents: _recents!,
       themeMode: _themeMode,
       onEditProfile: () async {
         await Navigator.of(context).push<void>(
@@ -285,8 +343,31 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     theme: AppTheme.light(),
     darkTheme: AppTheme.dark(),
     themeMode: _themeMode,
+    builder: (context, child) {
+      final theme = Theme.of(context);
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: AppTheme.overlay(
+          theme.brightness,
+          theme.colorScheme.surfaceContainer,
+        ),
+        child: child!,
+      );
+    },
     home: Builder(builder: _home),
   );
+}
+
+class _TrackedCall {
+  _TrackedCall({
+    required this.cidn,
+    required this.incoming,
+    required this.startedAt,
+  });
+  final String cidn;
+  final bool incoming;
+  final DateTime startedAt;
+  String username = '';
+  DateTime? answeredAt;
 }
 
 class _AppHome extends StatefulWidget {
@@ -295,6 +376,7 @@ class _AppHome extends StatefulWidget {
     required this.username,
     required this.cidn,
     required this.contacts,
+    required this.recents,
     required this.auth,
     required this.calls,
     required this.voice,
@@ -307,6 +389,7 @@ class _AppHome extends StatefulWidget {
   final String username;
   final String cidn;
   final ContactsController contacts;
+  final RecentsController recents;
   final AuthController auth;
   final CallController calls;
   final VoiceController voice;
@@ -320,7 +403,11 @@ class _AppHome extends StatefulWidget {
 }
 
 class _AppHomeState extends State<_AppHome> {
+  // Tab order: Keypad 0, Recents 1, Contacts 2, Home 3.
+  static const _keypad = 0, _contactsPage = 2, _homePage = 3;
   bool _needsNotifications = false;
+  int _selectedPage = _keypad;
+
   @override
   void initState() {
     super.initState();
@@ -358,37 +445,38 @@ class _AppHomeState extends State<_AppHome> {
     }
   }
 
-  int _selectedPage = 1;
+  void _dial(String cidn) => unawaited(widget.voice.dial(cidn));
+  void _select(int page) => setState(() => _selectedPage = page);
+
+  Widget? _fab() {
+    final contactsReady =
+        !widget.contacts.loading &&
+        !widget.contacts.busy &&
+        widget.contacts.error == null;
+    // Recents has no button: Keypad is already one tap away in the tab bar.
+    return switch (_selectedPage) {
+      _contactsPage => FloatingActionButton(
+        key: const ValueKey('add-contact'),
+        tooltip: 'Add Contact',
+        onPressed: contactsReady
+            ? () => editContact(context, widget.contacts)
+            : null,
+        child: const Icon(Icons.person_add_alt_outlined),
+      ),
+      _ => null,
+    };
+  }
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: _selectedPage == 1,
+    canPop: _selectedPage == _keypad,
     onPopInvokedWithResult: (didPop, _) {
-      if (!didPop && _selectedPage != 1) setState(() => _selectedPage = 1);
+      if (!didPop && _selectedPage != _keypad) _select(_keypad);
     },
     child: Scaffold(
-      appBar: _selectedPage == 1
-          ? null
-          : AppBar(
-              title: Text(_selectedPage == 0 ? 'Contacts' : 'More'),
-              actions: _selectedPage != 0
-                  ? null
-                  : [
-                      IconButton(
-                        key: const ValueKey('add-contact'),
-                        tooltip: 'Add Contact',
-                        icon: const Icon(CupertinoIcons.person_badge_plus),
-                        onPressed:
-                            widget.contacts.loading ||
-                                widget.contacts.busy ||
-                                widget.contacts.error != null
-                            ? null
-                            : () => editContact(context, widget.contacts),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-            ),
+      floatingActionButton: _fab(),
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
             if (widget.platform.enabled &&
@@ -454,18 +542,29 @@ class _AppHomeState extends State<_AppHome> {
               child: IndexedStack(
                 index: _selectedPage,
                 children: [
-                  ContactsScreen(
-                    contacts: widget.contacts,
-                    onCall: (cidn) => unawaited(widget.voice.dial(cidn)),
-                  ),
                   NewCallScreen(
                     key: const ValueKey('dialer'),
                     embedded: true,
-                    onDial: (cidn) => unawaited(widget.voice.dial(cidn)),
+                    contacts: widget.contacts,
+                    onDial: _dial,
                     onSaveContact: (cidn) =>
                         editContact(context, widget.contacts, cidn: cidn),
                   ),
-                  MoreScreen(
+                  RecentsScreen(
+                    recents: widget.recents,
+                    contacts: widget.contacts,
+                    username: widget.username,
+                    onCall: _dial,
+                    onAvatar: () => _select(_homePage),
+                  ),
+                  ContactsScreen(
+                    contacts: widget.contacts,
+                    recents: widget.recents,
+                    username: widget.username,
+                    onCall: _dial,
+                    onAvatar: () => _select(_homePage),
+                  ),
+                  HomeScreen(
                     username: widget.username,
                     cidn: widget.cidn,
                     auth: widget.auth,
@@ -483,41 +582,28 @@ class _AppHomeState extends State<_AppHome> {
       ),
       bottomNavigationBar: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.3,
-        child: CupertinoTabBar(
-          currentIndex: _selectedPage,
-          height: 56,
-          iconSize: 25,
-          activeColor: Theme.of(context).colorScheme.primary,
-          inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant,
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-              width: .5,
+        child: NavigationBar(
+          selectedIndex: _selectedPage,
+          onDestinationSelected: _select,
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.dialpad_rounded, key: ValueKey('keypad-tab')),
+              label: 'Keypad',
             ),
-          ),
-          onTap: (index) => setState(() => _selectedPage = index),
-          items: const [
-            BottomNavigationBarItem(
+            NavigationDestination(
+              icon: Icon(Icons.schedule_rounded, key: ValueKey('recents-tab')),
+              label: 'Recents',
+            ),
+            NavigationDestination(
               icon: Icon(
-                CupertinoIcons.person_2_fill,
+                Icons.person_outline_rounded,
                 key: ValueKey('contacts-tab'),
               ),
               label: 'Contacts',
             ),
-            BottomNavigationBarItem(
-              icon: Icon(
-                CupertinoIcons.circle_grid_3x3_fill,
-                key: ValueKey('keypad-tab'),
-              ),
-              label: 'Keypad',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(
-                CupertinoIcons.person_crop_circle,
-                key: ValueKey('more-tab'),
-              ),
-              label: 'More',
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined, key: ValueKey('home-tab')),
+              label: 'Home',
             ),
           ],
         ),
