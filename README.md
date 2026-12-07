@@ -8,20 +8,6 @@ Create an account, save its CIDN and recovery codes, then log in with CIDN and
 password. Sessions persist securely for up to seven days. Logging in on another
 device revokes the previous session.
 
-After login, the app opens to the Keypad tab, followed by Recents, Contacts and
-Home. Home contains account settings, your CIDN card and Sign out. Recents shows
-calls made and received on this phone only.
-Contacts save a name and CIDN securely for each account on this phone. Add, edit,
-search, delete or call a contact; contact names do not change account usernames.
-Contacts are local to this phone and are not synced to the server or other devices.
-Call signaling supports inviting, accepting/rejecting, cancelling and ending calls.
-Voice uses native Android I/O and our C++ G.711/RTP/jitter/PLC pipeline through a
-trusted TLS relay. Brief established-call interruptions have bounded reconnection. Android Telecom and a foreground call service keep an accepted
-call running with the screen locked. Incoming calls use Android call notifications
-and optional Firebase push; notification permission and deployment configuration
-are required. Grant microphone permission when calling/accepting.
-TLS protects each leg; this is not end-to-end encryption. No PostgreSQL,
-backend credentials or `.env` belongs in this app.
 
 ## Setup
 
