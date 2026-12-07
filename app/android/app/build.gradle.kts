@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.util.Base64
+import java.net.URI
 import groovy.json.JsonSlurper
 
 plugins {
@@ -38,6 +40,19 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // The native cold-push receiver must use the same public origin as Dart.
+        val defines = (project.findProperty("dart-defines") as? String).orEmpty()
+            .split(',').mapNotNull {
+                runCatching { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }.getOrNull()
+            }
+        val apiOrigin = defines.firstOrNull { it.startsWith("API_BASE_URL=") }
+            ?.substringAfter('=') ?: "https://connect.bibekjoshi01.com.np"
+        val parsed = URI(apiOrigin)
+        val local = parsed.host in listOf("localhost", "127.0.0.1", "::1", "[::1]", "10.0.2.2")
+        val production = gradle.startParameter.taskNames.any { it.contains("release", true) || it.contains("profile", true) }
+        require(parsed.scheme == "https" || (!production && local && parsed.scheme == "http")) { "Native call receipts require an HTTPS API origin" }
+        require(!parsed.host.isNullOrEmpty() && parsed.userInfo == null && parsed.query == null && parsed.fragment == null && parsed.path in listOf("", "/")) { "API_BASE_URL must be an origin" }
+        resValue("string", "connect_api_origin", apiOrigin.trimEnd('/'))
     }
 
     val signingFile = rootProject.file("key.properties")
@@ -114,4 +129,7 @@ dependencies {
     implementation("androidx.core:core-telecom:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.firebase:firebase-messaging:26.0.2")
+    // Maintained 4.x security release; 5.5.x requires compile SDK 37.
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
 }

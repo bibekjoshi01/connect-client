@@ -123,6 +123,16 @@ void main() {
       'deadline_at': '2026-12-04T10:00:30Z',
     };
     expect(CallSnapshot.fromJson(value).peerCidn, testCidn);
+    expect(CallSnapshot.fromJson(value).alerted, isNull);
+    final proof = List.filled(43, 'A').join();
+    final pending = CallSnapshot.fromJson({
+      ...value,
+      'alerted': false,
+      'alert_token': proof,
+    });
+    expect(pending.alertToken, proof);
+    expect(pending.end('cancelled').alertToken, isNull);
+    expect(CallSnapshot.fromJson({...value, 'alerted': true}).alerted, isTrue);
     expect(
       CallSnapshot.fromJson({...value, 'state': 'connected'}).phase,
       CallPhase.connected,
@@ -135,6 +145,11 @@ void main() {
         'peer': {'cidn': '0000000000', 'username': 'alice'},
       },
       {'reason': 'forged'},
+      {'alerted': 'true'},
+      {'alerted': false, 'alert_token': 'bad'},
+      {'alerted': true, 'alert_token': proof},
+      {'alerted': false, 'alert_token': proof, 'direction': 'outgoing'},
+      {'alerted': false, 'alert_token': proof, 'state': 'accepted'},
     ]) {
       expect(
         () => CallSnapshot.fromJson({...value, ...replacement}),

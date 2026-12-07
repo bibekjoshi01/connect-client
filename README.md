@@ -171,6 +171,10 @@ Incoming call setup is shown in Home → Notifications & sounds. A device is
 ready only after its address has been registered with the backend; temporary
 registration failures retry with bounded backoff and provide a Retry action.
 Delivery diagnostics show fixed local counters only, never account or device tokens.
+
+Outgoing calls show **Calling** until the recipient confirms its notification,
+then **Ringing** with ringback. Deploy the updated backend before installing this
+version on both phones; foreground call control alone does not prove background delivery.
 For background tests, open Connect once, press Home or swipe it from recents, then
 lock the phone. **Settings → Force stop** deliberately disables Android delivery
 until you open the app again; it is not a supported background-call test.

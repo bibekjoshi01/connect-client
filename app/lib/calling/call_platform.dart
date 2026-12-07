@@ -159,6 +159,8 @@ class CallPlatform extends ChangeNotifier {
           'incoming': call.incoming,
           'state': _calls?.ending == true ? 'ended' : call.phase.name,
           'audio_active': _voice?.status == VoiceStatus.active,
+          'alerted': call.alerted == true,
+          if (call.alertToken != null) 'alert_token': call.alertToken,
           'deadline_ms':
               call.deadline?.millisecondsSinceEpoch ??
               DateTime.now().millisecondsSinceEpoch + 30000,

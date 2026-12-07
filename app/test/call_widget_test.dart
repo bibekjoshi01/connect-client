@@ -145,7 +145,7 @@ void main() {
         await tap(tester, 'dial-$digit');
       }
       await tap(tester, 'start-call');
-      expect(find.text('Contacting…'), findsOneWidget);
+      expect(find.text('Calling…'), findsOneWidget);
       socket.event(SignalEvent(type: 'call', call: callSnapshot()));
       socket.event(
         SignalEvent(
@@ -155,6 +155,25 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Calling…'), findsOneWidget);
+      expect(find.text('Ringing…'), findsNothing);
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: CallSnapshot(
+            id: signalCallId,
+            version: 2,
+            phase: CallPhase.ringing,
+            incoming: false,
+            peerCidn: peerCidn,
+            peerUsername: 'bob',
+            deadline: DateTime.now().toUtc().add(const Duration(seconds: 25)),
+            alerted: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ringing…'), findsOneWidget);
       await tap(tester, 'end-call');
       expect(socket.commands.last['type'], 'cancel');
       expect(find.text('Ending call…'), findsOneWidget);
@@ -163,7 +182,7 @@ void main() {
           type: 'call',
           call: callSnapshot(
             phase: CallPhase.ended,
-            version: 2,
+            version: 3,
             reason: 'cancelled',
           ),
         ),

@@ -13,6 +13,7 @@ Future<NativeSocket> openNativeSocket({
   required String protocol,
   required int maximumBytes,
   Duration timeout = const Duration(seconds: 10),
+  Map<String, String> extraHeaders = const {},
 }) async {
   final origin = AuthApi(baseUrl: baseUrl).baseUrl;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
@@ -25,7 +26,10 @@ Future<NativeSocket> openNativeSocket({
         WebSocket.connect(
           uri.toString(),
           protocols: [protocol],
-          headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
+          headers: {
+            ...extraHeaders,
+            HttpHeaders.authorizationHeader: 'Bearer $token',
+          },
           compression: CompressionOptions.compressionOff,
           customClient: _NoRedirectClient(client),
           maxPayloadLength: maximumBytes,

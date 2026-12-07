@@ -14,7 +14,6 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
-import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -45,6 +44,7 @@ internal data class SystemCall(
     val deadline: Long,
     val audioActive: Boolean = false,
     val connectedAt: Long = 0,
+    val alerted: Boolean = false,
 )
 
 class CallSystem(private val app: ConnectApplication) {
@@ -66,7 +66,9 @@ class CallSystem(private val app: ConnectApplication) {
     private var pendingAction: Map<String, String>? = null
     private var ringingHint: SystemCall? = null
     private var telecomActive = false
-    private var ringback: ToneGenerator? = null
+    private val ringback = OutgoingRingback(app)
+    private val receipts = CallAlertReceipt(app.getString(R.string.connect_api_origin))
+    private var receiptAttempt: String? = null
     private var proximity: PowerManager.WakeLock? = null
     private var endpointType = CallEndpointCompat.TYPE_EARPIECE
     private val actionPrefs = app.getSharedPreferences("call_actions", Context.MODE_PRIVATE)
@@ -123,7 +125,10 @@ class CallSystem(private val app: ConnectApplication) {
 
     fun attach(value: Activity) {
         activity = value
-        if (current != null) (value as? MainActivity)?.showCallOverLock(true)
+        if (current != null) {
+            (value as? MainActivity)?.showCallOverLock(true)
+            value.volumeControlStream = AudioManager.STREAM_VOICE_CALL
+        }
         channel?.invokeMethod("foreground", true)
     }
 
@@ -151,17 +156,22 @@ class CallSystem(private val app: ConnectApplication) {
                         val state = map["state"] as? String ?: "ended"
                         if (state == "ended") end(id)
                         else
-                            update(
-                                SystemCall(
-                                    id,
-                                    (map["username"] as? String).orEmpty().take(32),
-                                    (map["cidn"] as? String).orEmpty().take(10),
-                                    map["incoming"] == true,
-                                    state,
-                                    (map["deadline_ms"] as? Number)?.toLong()
-                                        ?: System.currentTimeMillis() + 30000,
-                                    map["audio_active"] == true,
-                                )
+                            reportForegroundAlert(
+                                update(
+                                    SystemCall(
+                                        id,
+                                        (map["username"] as? String).orEmpty().take(32),
+                                        (map["cidn"] as? String).orEmpty().take(10),
+                                        map["incoming"] == true,
+                                        state,
+                                        (map["deadline_ms"] as? Number)?.toLong()
+                                            ?: System.currentTimeMillis() + 30000,
+                                        map["audio_active"] == true,
+                                        alerted = map["alerted"] == true,
+                                    )
+                                ),
+                                id,
+                                map["alert_token"] as? String,
                             )
                         result.success(null)
                     }
@@ -254,11 +264,12 @@ class CallSystem(private val app: ConnectApplication) {
         }
     }
 
-    private fun update(call: SystemCall) {
-        if (!validId(call.id)) return
+    private fun update(call: SystemCall): Boolean {
+        if (!validId(call.id)) return false
         if (current?.id != call.id) {
             current?.let { end(it.id) }
             current = call
+            receiptAttempt = null
             ready = CompletableDeferred()
             active = false
             telecomActive = false
@@ -269,23 +280,24 @@ class CallSystem(private val app: ConnectApplication) {
                 )
             } catch (_: Exception) {
                 action(call.id, "platform_error")
-                return
+                return false
             }
         } else current = call.copy(connectedAt = current!!.connectedAt)
         if (call.audioActive && current!!.connectedAt == 0L)
             current = current!!.copy(connectedAt = System.currentTimeMillis())
-        if (!call.incoming && call.state == "ringing") {
-            if (ringback == null)
-                try {
-                    ringback =
-                        ToneGenerator(AudioManager.STREAM_VOICE_CALL, 50).apply {
-                            startTone(ToneGenerator.TONE_SUP_RINGTONE)
-                        }
-                } catch (_: Exception) {}
-        } else stopRingback()
+        ringback.update(!call.incoming && call.state == "ringing" && call.alerted)
+        activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
         (activity as? MainActivity)?.showCallOverLock(true)
         manager.cancel(INCOMING_ID)
-        manager.notify(ONGOING_ID, notification(current!!))
+        val presented =
+            try {
+                manager.notify(ONGOING_ID, notification(current!!))
+                manager.areNotificationsEnabled() &&
+                    manager.getNotificationChannel("connect_incoming")?.importance !=
+                        NotificationManager.IMPORTANCE_NONE
+            } catch (_: SecurityException) {
+                false
+            }
         if (call.state == "ringing" || call.state == "accepted")
             main.postDelayed(
                 {
@@ -300,6 +312,52 @@ class CallSystem(private val app: ConnectApplication) {
                 },
                 (call.deadline - System.currentTimeMillis()).coerceIn(0, 120000),
             )
+        return presented
+    }
+
+    private fun reportForegroundAlert(presented: Boolean, id: String, token: String?) {
+        val call = current ?: return
+        if (
+            !presented ||
+                call.id != id ||
+                !call.incoming ||
+                call.state != "ringing" ||
+                call.alerted ||
+                token == null ||
+                receiptAttempt == id
+        )
+            return
+        receiptAttempt = id
+        scope.launch(Dispatchers.IO) { recordReceipt(receipts.confirm(id, token, call.deadline)) }
+    }
+
+    internal fun confirmPushAlert(data: Map<String, String>): CallAlertReceipt.Outcome? {
+        val id = data["call_id"] ?: return null
+        val token = data["alert_token"] ?: return null // Older backend; no fabricated receipt.
+        val deadline =
+            runCatching { Instant.parse(data["deadline"]).toEpochMilli() }.getOrNull()
+                ?: return null
+        return receipts.confirm(id, token, deadline).also { recordReceipt(it) }
+    }
+
+    private fun recordReceipt(outcome: CallAlertReceipt.Outcome) {
+        recordPush(
+            when (outcome) {
+                CallAlertReceipt.Outcome.ACCEPTED -> "receipt_accepted"
+                CallAlertReceipt.Outcome.REJECTED -> "receipt_rejected"
+                CallAlertReceipt.Outcome.UNAVAILABLE -> "receipt_unavailable"
+            }
+        )
+    }
+
+    fun cancelUnverifiedHint(id: String) {
+        if (current?.id == id || ringingHint?.id != id) return
+        ringingHint = null
+        manager.cancel(INCOMING_ID)
+        if (!terminal.contains(id)) {
+            if (terminal.size >= 16) terminal.removeFirst()
+            terminal.addLast(id)
+        }
     }
 
     internal fun serviceStarted(service: Service) {
@@ -476,6 +534,8 @@ class CallSystem(private val app: ConnectApplication) {
         }
         if (current?.id != id) return
         current = null
+        receiptAttempt = null
+        activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
         app.audio?.stopForCallEnd(id)
         (activity as? MainActivity)?.showCallOverLock(false)
         active = false
@@ -513,6 +573,9 @@ class CallSystem(private val app: ConnectApplication) {
                     "invalid",
                     "notifications_disabled",
                     "presentation_failed",
+                    "receipt_accepted",
+                    "receipt_rejected",
+                    "receipt_unavailable",
                 )
         )
             return
@@ -597,8 +660,13 @@ class CallSystem(private val app: ConnectApplication) {
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle(person.name)
                 .setContentText(
-                    if (incoming) "Incoming Connect call"
-                    else if (call.state == "connected") "Voice call" else "Connecting…"
+                    when {
+                        incoming -> "Incoming Connect call"
+                        call.state == "ringing" && call.alerted -> "Ringing…"
+                        call.state == "ringing" -> "Calling…"
+                        call.state == "connected" -> "Voice call"
+                        else -> "Connecting…"
+                    }
                 )
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -645,9 +713,7 @@ class CallSystem(private val app: ConnectApplication) {
         else cidn
 
     private fun stopRingback() {
-        ringback?.stopTone()
-        ringback?.release()
-        ringback = null
+        ringback.stop()
     }
 
     private fun syncProximity() {

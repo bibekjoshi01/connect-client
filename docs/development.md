@@ -44,9 +44,9 @@ must remain independent of account storage. Retain the bundled Inter font licens
 
 Canonical contracts live in `connect-server`; do not duplicate a master schema.
 This integration adopts account API **v1**, document version **1.0.0**, at revision
-`e0f8e77`:
+`c4b55ac`:
 
-- [Accounts API](https://github.com/bibekjoshi01/connect-server/blob/e0f8e77/contracts/rest/accounts-v1.openapi.yaml)
+- [Accounts API](https://github.com/bibekjoshi01/connect-server/blob/c4b55ac/contracts/rest/accounts-v1.openapi.yaml)
 
 The default origin is `https://connect.bibekjoshi01.com.np`. Set a public origin
 with `make run API_BASE_URL=https://...` or `make apk API_BASE_URL=https://...`.
@@ -128,7 +128,7 @@ buffering and loss concealment interfaces with independent host tests.
 
 `app/lib/calling` owns native Dart WebSocket transport, typed snapshots and a
 session-bound controller; `CallScreen` replaces the old sample controls. This uses
-the canonical [signaling v1 contract](https://github.com/bibekjoshi01/connect-server/blob/88db0ea/contracts/signaling/v1.md).
+the canonical [signaling v1 contract](https://github.com/bibekjoshi01/connect-server/blob/c4b55ac/contracts/signaling/v1.md).
 The backend and Nginx WebSocket location must be deployed before phone testing;
 the public origin alone does not establish that signaling is deployed.
 
@@ -139,6 +139,19 @@ Call state comes from versioned server events. Acceptance is distinct from media
 confirmation; Connected additionally requires incoming packets accepted by native
 playout. Duration starts when real audio becomes active.
 No account IDs, credentials or call payloads are logged.
+
+Calling means an invitation is awaiting device confirmation. Ringing and outgoing
+ringback require the server's `alerted=true` snapshot; old servers stay unconfirmed.
+The client opts in with `X-Connect-Call-Alerts: 1` so old clients keep their schema.
+Android posts the incoming notification before sending the short-lived callee-only
+receipt. The synchronous native callback request uses pinned OkHttp 4.12.1 (the
+maintained security release compatible with compile SDK 36), verified TLS, no
+redirects/retries and a three-second total deadline. It carries no account session
+and cannot answer/start audio. Late rejected hints cancel only unverified alerts.
+Ringback owns transient audio focus and the voice-call volume stream; acceptance,
+hang-up and permanent focus loss release the tone. Transient focus loss pauses it.
+Local receipt counters and server pipeline counters separate presentation from
+Firebase acceptance; physical background/lock-screen delivery still needs testing.
 
 The app connects after account initialization and recovery-code acknowledgement.
 Incoming calls appear over the current route. Idle sockets close on pause, while a live call retains the cached Flutter engine under an Android foreground service. Resume verifies the session and reconnects idle signaling.
@@ -162,7 +175,7 @@ This checks protocol interoperability, not PostgreSQL auth, Nginx or acoustic ph
 
 ## Native voice
 
-Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/88db0ea/contracts/signaling/media-v1.md).
+Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/c4b55ac/contracts/signaling/media-v1.md).
 Update the server and Nginx media WebSocket route before testing the current APK.
 It is a trusted WSS relay, not P2P or end-to-end encryption. TURN and Redis are not used. Incoming push adds backend migration 2 and Firebase settings; see the server deployment guide. TCP can increase latency on poor
 networks; do not describe this initial transport as loss-independent UDP media.

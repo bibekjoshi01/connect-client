@@ -37,6 +37,8 @@ class CallSnapshot {
     required this.peerUsername,
     this.deadline,
     this.reason,
+    this.alerted,
+    this.alertToken,
   });
   final String? id;
   final int version;
@@ -47,6 +49,10 @@ class CallSnapshot {
   final DateTime? deadline;
   final String? reason;
 
+  /// Null means the server predates device-confirmed alerting.
+  final bool? alerted;
+  final String? alertToken;
+
   bool get ended => phase == CallPhase.ended;
   CallSnapshot end(String why) => CallSnapshot(
     id: id,
@@ -56,6 +62,7 @@ class CallSnapshot {
     peerCidn: peerCidn,
     peerUsername: peerUsername,
     reason: why,
+    alerted: alerted,
   );
 
   factory CallSnapshot.fromJson(Map<String, dynamic> value) {
@@ -68,6 +75,8 @@ class CallSnapshot {
       'peer',
       'deadline_at',
       if (ended) 'reason',
+      if (value.containsKey('alerted')) 'alerted',
+      if (value.containsKey('alert_token')) 'alert_token',
     });
     final peer = value['peer'] as Map<String, dynamic>;
     _keys(peer, {'cidn', 'username'});
@@ -80,6 +89,8 @@ class CallSnapshot {
     };
     final direction = value['direction'];
     final version = value['version'];
+    final alerted = value['alerted'];
+    final alertToken = value['alert_token'];
     if (!validSignalId(value['id']) ||
         version is! int ||
         version < 1 ||
@@ -88,6 +99,15 @@ class CallSnapshot {
         usernameError(peer['username'] as String?) != null ||
         (ended && !callEndReasons.contains(value['reason']))) {
       throw const FormatException('Invalid call');
+    }
+    if ((value.containsKey('alerted') && alerted is! bool) ||
+        (value.containsKey('alert_token') &&
+            (alertToken is! String ||
+                !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(alertToken) ||
+                alerted != false ||
+                direction != 'incoming' ||
+                phase != CallPhase.ringing))) {
+      throw const FormatException('Invalid alert confirmation');
     }
     final deadlineText = value['deadline_at'] as String;
     if (!RegExp(r'(Z|[+-]\d{2}:\d{2})$').hasMatch(deadlineText)) {
@@ -102,6 +122,8 @@ class CallSnapshot {
       peerUsername: peer['username'] as String,
       deadline: DateTime.parse(deadlineText).toUtc(),
       reason: value['reason'] as String?,
+      alerted: alerted as bool?,
+      alertToken: alertToken as String?,
     );
   }
 }

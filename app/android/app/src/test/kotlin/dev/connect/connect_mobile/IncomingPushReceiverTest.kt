@@ -89,4 +89,38 @@ class IncomingPushReceiverTest {
         assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
         assertNull(app.audio)
     }
+
+    @Test
+    fun rejectedReceiptClearsOnlyUnverifiedHintAndBlocksDuplicate() {
+        receiver.onMessageReceived(message())
+        app.calls.cancelUnverifiedHint(callId)
+        receiver.onMessageReceived(message())
+        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(app.audio)
+    }
+
+    @Test
+    fun outgoingNotificationDistinguishesCallingFromConfirmedRinging() {
+        val call =
+            SystemCall(
+                callId,
+                "alice",
+                "0123456789",
+                false,
+                "ringing",
+                System.currentTimeMillis() + 30000,
+            )
+        assertEquals(
+            "Calling…",
+            app.calls.notification(call).extras.getCharSequence(Notification.EXTRA_TEXT),
+        )
+        assertEquals(
+            "Ringing…",
+            app.calls
+                .notification(call.copy(alerted = true))
+                .extras
+                .getCharSequence(Notification.EXTRA_TEXT),
+        )
+        assertNull(app.audio)
+    }
 }
