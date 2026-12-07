@@ -119,7 +119,7 @@ void main() {
       '[QA] Live signup, password screening, secure storage and protected code copy passed.',
     );
 
-    await qaTap(tester, qaKey('more-tab'));
+    await qaTap(tester, qaKey('home-tab'));
     await qaTap(tester, qaKey('logout'));
     await qaTap(tester, qaKey('confirm-action'));
     api.expectedLoginCidn = cidn;
@@ -133,8 +133,8 @@ void main() {
     initial = auth.session!;
     debugPrint('[QA] Original CIDN/password login passed.');
 
-    await qaTap(tester, qaKey('more-tab'));
-    await qaTap(tester, find.text('My CIDN'));
+    await qaTap(tester, qaKey('home-tab'));
+    await qaTap(tester, find.byKey(const ValueKey('my-cidn')));
     qaCheck(
       find.text('@$username').evaluate().isNotEmpty,
       'My CIDN must show the real username',
@@ -198,7 +198,10 @@ void main() {
       'Incomplete CIDNs must be rejected',
     );
     await Clipboard.setData(ClipboardData(text: cidn));
-    await qaTap(tester, qaKey('paste-call-id'));
+    await tester.ensureVisible(qaKey('paste-call-id'));
+    await tester.pumpAndSettle();
+    await tester.longPress(qaKey('paste-call-id'));
+    await qaSettle(tester);
     qaCheck(
       tester.widget<Text>(qaKey('call-id-display')).data == formatCidn(cidn),
       'Native clipboard paste must preserve all digits',
@@ -216,7 +219,7 @@ void main() {
       '[QA] Contacts/Keypad/More navigation and native clipboard paste passed.',
     );
 
-    await qaTap(tester, qaKey('more-tab'));
+    await qaTap(tester, qaKey('home-tab'));
     await qaTap(tester, qaKey('appearance'));
     await qaTap(tester, qaKey('theme-dark'));
     qaCheck(
@@ -226,7 +229,7 @@ void main() {
     );
     await qaTap(tester, qaKey('appearance'));
     await qaTap(tester, qaKey('theme-light'));
-    await qaTap(tester, find.text('Notifications & Sounds'));
+    await qaTap(tester, find.text('Notifications & sounds'));
     qaCheck(
       find.text('Call Notifications').evaluate().isNotEmpty,
       'Call notifications must expose real Android controls',
@@ -236,17 +239,17 @@ void main() {
       'No simulated notification preference may be shown',
     );
     await qaBack(tester);
-    await qaTap(tester, find.text('Notifications & Sounds'));
+    await qaTap(tester, find.text('Notifications & sounds'));
     qaCheck(
       find.text('Call Notifications').evaluate().isNotEmpty,
       'Notification settings must remain accessible after route changes',
     );
     await qaBack(tester);
-    for (final page in ['Privacy & Device', 'Help & Feedback']) {
+    for (final page in ['Privacy & device', 'Help & feedback']) {
       await qaTap(tester, find.text(page));
       await qaBack(tester);
     }
-    await qaTap(tester, find.text('My CIDN'));
+    await qaTap(tester, find.byKey(const ValueKey('my-cidn')));
     await qaTap(tester, find.text('Copy CIDN'));
     qaCheck(
       (await Clipboard.getData(Clipboard.kTextPlain))?.text == formatCidn(cidn),
@@ -271,7 +274,7 @@ void main() {
       'Renamed username must be saved on the live server',
     );
 
-    await qaTap(tester, find.text('Change Password'));
+    await qaTap(tester, find.text('Change password'));
     await qaEnter(tester, 'password-field', 'Wrong current password');
     await qaPasswords(tester, changedPassword);
     await qaTap(tester, qaKey('submit-account'));
@@ -280,7 +283,7 @@ void main() {
       'Wrong current password must keep a valid session signed in',
     );
     await qaBack(tester);
-    await qaTap(tester, find.text('Replace Recovery Codes'));
+    await qaTap(tester, find.text('Replace recovery codes'));
     await qaEnter(tester, 'password-field', password);
     await qaTap(tester, qaKey('submit-account'));
     qaCheck(
@@ -325,7 +328,7 @@ void main() {
     }
     qaCheck(checkedFiles > 0, 'Android encrypted preferences must exist');
 
-    await qaTap(tester, qaKey('more-tab'));
+    await qaTap(tester, qaKey('home-tab'));
     await qaTap(tester, qaKey('logout'));
     await qaTap(tester, qaKey('confirm-action'));
     qaCheck(
@@ -391,8 +394,8 @@ void main() {
     }
     qaCheck(auth.session != null, 'New recovery password must log in');
     final beforeChange = auth.session!;
-    await qaTap(tester, qaKey('more-tab'));
-    await qaTap(tester, find.text('Change Password'));
+    await qaTap(tester, qaKey('home-tab'));
+    await qaTap(tester, find.text('Change password'));
     await qaEnter(tester, 'password-field', changedPassword);
     await qaPasswords(tester, finalPassword);
     await qaTap(tester, qaKey('submit-account'));
@@ -412,8 +415,8 @@ void main() {
     // Independent client login replaces the phone session; let real foreground
     // polling discover it rather than manually invoking controller validation.
     final beforeReplacement = auth.session!;
-    await qaTap(tester, qaKey('more-tab'));
-    await qaTap(tester, find.text('Change Password'));
+    await qaTap(tester, qaKey('home-tab'));
+    await qaTap(tester, find.text('Change password'));
     final secondClient = await AuthApi().login(cidn, finalPassword);
     extraTokens.add(secondClient.token);
     await qaStatus(

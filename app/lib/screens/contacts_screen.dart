@@ -1,10 +1,11 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../auth/auth_models.dart';
 import '../contacts/contacts.dart';
+import '../recents/recents.dart';
 import '../ui/components.dart';
 import '../ui/cidn_format.dart';
+import 'contact_detail_screen.dart';
 
 Future<void> editContact(
   BuildContext context,
@@ -22,10 +23,16 @@ class ContactsScreen extends StatefulWidget {
   const ContactsScreen({
     super.key,
     required this.contacts,
+    required this.recents,
+    required this.username,
     required this.onCall,
+    this.onAvatar,
   });
   final ContactsController contacts;
+  final RecentsController recents;
+  final String username;
   final ValueChanged<String> onCall;
+  final VoidCallback? onAvatar;
 
   @override
   State<ContactsScreen> createState() => _ContactsScreenState();
@@ -45,22 +52,31 @@ class _ContactsScreenState extends State<ContactsScreen> {
     listenable: widget.contacts,
     builder: (context, _) {
       final contacts = widget.contacts;
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
       final query = _search.text.trim().toLowerCase();
+      final digits = unformatCidn(query);
       final matches = contacts.contacts
           .where(
             (c) =>
                 c.name.toLowerCase().contains(query) ||
-                (unformatCidn(query).isNotEmpty &&
-                    c.cidn.contains(unformatCidn(query))),
+                (digits.isNotEmpty && c.cidn.contains(digits)),
           )
           .toList();
+      final sections = <String, List<Contact>>{};
+      for (final contact in matches) {
+        final first = contact.name.characters.first.toUpperCase();
+        final letter = RegExp(r'[A-Z]').hasMatch(first) ? first : '#';
+        sections.putIfAbsent(letter, () => []).add(contact);
+      }
       final canEdit =
           !contacts.loading && !contacts.busy && contacts.error == null;
-      return SafeArea(
-        child: Column(
-          children: [
-            if (contacts.error != null)
-              MaterialBanner(
+      return CustomScrollView(
+        key: const ValueKey('contacts-list'),
+        slivers: [
+          if (contacts.error != null)
+            SliverToBoxAdapter(
+              child: MaterialBanner(
                 content: Text(contacts.error!),
                 actions: [
                   TextButton(
@@ -69,103 +85,125 @@ class _ContactsScreenState extends State<ContactsScreen> {
                   ),
                 ],
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: TextField(
-                key: const ValueKey('search-contacts'),
-                controller: _search,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: 'Search by name or CIDN',
-                  prefixIcon: const Icon(CupertinoIcons.search),
-                  suffixIcon: query.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear Search',
-                          onPressed: () => setState(_search.clear),
-                          icon: const Icon(CupertinoIcons.clear_circled_solid),
-                        ),
-                ),
+            ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AppSearchBar(
+                    fieldKey: const ValueKey('search-contacts'),
+                    controller: _search,
+                    hint: 'Search contacts',
+                    avatarName: widget.username,
+                    onAvatar: widget.onAvatar,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
               ),
             ),
-            Expanded(
-              child: contacts.loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : contacts.error != null && contacts.contacts.isEmpty
-                  ? const SizedBox.shrink()
-                  : contacts.contacts.isEmpty
-                  ? Center(
-                      child: PageContent(
+          ),
+          if (contacts.loading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (contacts.error != null && contacts.contacts.isEmpty)
+            const SliverToBoxAdapter(child: SizedBox.shrink())
+          else if (contacts.contacts.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 96),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Icon(
+                      Icons.people_outline_rounded,
+                      size: 48,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No Contacts Yet',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    const SupportingText(
+                      'Save a name and CIDN to call someone easily.',
+                      center: true,
+                    ),
+                    const SizedBox(height: 20),
+                    Center(
+                      child: FilledButton.tonalIcon(
+                        onPressed: canEdit
+                            ? () => editContact(context, contacts)
+                            : null,
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('Add Contact'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (matches.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: Text('No Matching Contacts')),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+              sliver: SliverList.builder(
+                itemCount: sections.length,
+                itemBuilder: (context, index) {
+                  final entry = sections.entries.elementAt(index);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SectionLabel(entry.key),
+                      GroupCard(
+                        indent: 74,
                         children: [
-                          const SizedBox(height: 36),
-                          Icon(
-                            CupertinoIcons.person_2,
-                            size: 56,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                          const SizedBox(height: 20),
-                          Text(
-                            'No Contacts Yet',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 8),
-                          const SupportingText(
-                            'Save a name and CIDN to call someone easily.',
-                            center: true,
-                          ),
-                          const SizedBox(height: 24),
-                          FilledButton.icon(
-                            onPressed: canEdit
-                                ? () => editContact(context, contacts)
-                                : null,
-                            icon: const Icon(CupertinoIcons.plus),
-                            label: const Text('Add Contact'),
-                          ),
+                          for (final contact in entry.value)
+                            ListTile(
+                              key: ValueKey('contact-${contact.cidn}'),
+                              minTileHeight: 56,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                              ),
+                              leading: PersonAvatar(
+                                contact.name,
+                                radius: 20,
+                                tint: avatarTint(contact.cidn),
+                              ),
+                              horizontalTitleGap: 14,
+                              title: Text(
+                                contact.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyLarge,
+                              ),
+                              onTap: () => openContact(
+                                context,
+                                contact: contact,
+                                contacts: contacts,
+                                recents: widget.recents,
+                                onCall: widget.onCall,
+                              ),
+                            ),
                         ],
                       ),
-                    )
-                  : matches.isEmpty
-                  ? const Center(child: Text('No Matching Contacts'))
-                  : ListView.separated(
-                      key: const ValueKey('contacts-list'),
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                      itemCount: matches.length,
-                      separatorBuilder: (_, _) =>
-                          const Divider(indent: 76, height: 1),
-                      itemBuilder: (context, index) {
-                        final contact = matches[index];
-                        return ListTile(
-                          key: ValueKey('contact-${contact.cidn}'),
-                          leading: PersonAvatar(
-                            contact.name,
-                            radius: 24,
-                            tint: index,
-                          ),
-                          title: Text(contact.name),
-                          subtitle: Text(formatCidn(contact.cidn)),
-                          onTap: canEdit
-                              ? () => editContact(
-                                  context,
-                                  contacts,
-                                  contact: contact,
-                                )
-                              : null,
-                          trailing: IconButton(
-                            key: ValueKey('call-contact-${contact.cidn}'),
-                            tooltip: 'Call ${contact.name}',
-                            icon: const Icon(CupertinoIcons.phone_fill),
-                            color: Theme.of(context).colorScheme.primary,
-                            onPressed: () => widget.onCall(contact.cidn),
-                          ),
-                        );
-                      },
-                    ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ],
-        ),
+        ],
       );
     },
   );
@@ -257,7 +295,7 @@ class _ContactEditorState extends State<ContactEditor> {
               key: const ValueKey('delete-contact'),
               tooltip: 'Delete Contact',
               onPressed: _busy ? null : _delete,
-              icon: const Icon(CupertinoIcons.trash),
+              icon: const Icon(Icons.delete_outline_rounded),
             ),
         ],
       ),
