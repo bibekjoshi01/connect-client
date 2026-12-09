@@ -265,7 +265,7 @@ class PrivacyScreen extends StatelessWidget {
     body: const SafeArea(
       child: PageContent(
         children: [
-          SectionLabel('Your account'),
+          SectionLabel('Your Account'),
           SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -278,7 +278,7 @@ class PrivacyScreen extends StatelessWidget {
               ],
             ),
           ),
-          SectionLabel('Device access'),
+          SectionLabel('Device Access'),
           SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -64,12 +64,12 @@ InputDecoration textFieldDecoration(
   );
 }
 
-/// Rounded grouped container from the Figma "Card" layer.
+/// Shared surface for grouped settings, forms and account details.
 class SurfaceCard extends StatelessWidget {
   const SurfaceCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(20),
+    this.padding = const EdgeInsets.all(16),
   });
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -77,7 +77,7 @@ class SurfaceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: Theme.of(context).colorScheme.surfaceContainerLow,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     clipBehavior: Clip.antiAlias,
     child: Padding(padding: padding, child: child),
   );
@@ -139,9 +139,9 @@ class SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
     child: Text(
-      text.toUpperCase(),
+      text,
       style: Theme.of(context).textTheme.labelSmall
-          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ?.copyWith(color: Theme.of(context).colorScheme.primary),
     ),
   );
 }

@@ -2,34 +2,34 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Color tokens from the "Connect — Calling App" Figma file (Light/ and Dark/
-/// variables). Material roles map onto them so widgets keep using ColorScheme.
+/// Connect colors for a Telegram-inspired Android interface.
+/// Material roles keep light and dark presentation consistent across screens.
 abstract final class AppTokens {
-  static const lightBg = Color(0xFFF5F6F8);
+  static const lightBg = Color(0xFFF1F3F5);
   static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurface2 = Color(0xFFECEEF1);
-  static const lightSurface3 = Color(0xFFE2E5E9);
-  static const lightText = Color(0xFF0E1013);
-  static const lightText2 = Color(0xFF6B7280);
-  static const lightText3 = Color(0xFFA0A6AF);
-  static const lightSeparator = Color(0xFFE4E6EA);
-  static const lightAccent = Color(0xFF007AFF);
-  static const lightAccentSoft = Color(0xFFE5F0FF);
-  static const lightCall = Color(0xFF34C759);
-  static const lightEnd = Color(0xFFFF3B30);
+  static const lightSurface2 = Color(0xFFF0F2F5);
+  static const lightSurface3 = Color(0xFFE4E9EE);
+  static const lightText = Color(0xFF202B36);
+  static const lightText2 = Color(0xFF5F6F7C);
+  static const lightText3 = Color(0xFF9AA8B5);
+  static const lightSeparator = Color(0xFFE6EBEF);
+  static const lightAccent = Color(0xFF1F70B5);
+  static const lightAccentSoft = Color(0xFFE6F2FD);
+  static const lightCall = Color(0xFF229760);
+  static const lightEnd = Color(0xFFD53B3B);
 
-  static const darkBg = Color(0xFF0A0B0D);
-  static const darkSurface = Color(0xFF15171B);
-  static const darkSurface2 = Color(0xFF1F2228);
-  static const darkSurface3 = Color(0xFF2A2E35);
-  static const darkText = Color(0xFFF3F4F6);
-  static const darkText2 = Color(0xFF9BA1AB);
-  static const darkText3 = Color(0xFF5E646D);
-  static const darkSeparator = Color(0xFF25282E);
-  static const darkAccent = Color(0xFF0A84FF);
-  static const darkAccentSoft = Color(0xFF0D2747);
-  static const darkCall = Color(0xFF30D158);
-  static const darkEnd = Color(0xFFFF453A);
+  static const darkBg = Color(0xFF17212B);
+  static const darkSurface = Color(0xFF1E2C3A);
+  static const darkSurface2 = Color(0xFF243545);
+  static const darkSurface3 = Color(0xFF2D4052);
+  static const darkText = Color(0xFFF3F5F7);
+  static const darkText2 = Color(0xFF91A3B3);
+  static const darkText3 = Color(0xFF708596);
+  static const darkSeparator = Color(0xFF2B3B4A);
+  static const darkAccent = Color(0xFF6AB3F3);
+  static const darkAccentSoft = Color(0xFF243E54);
+  static const darkCall = Color(0xFF5CCF9A);
+  static const darkEnd = Color(0xFFFF6B6B);
 
   /// Avatar background/foreground pairs, light then dark.
   static const avatarLight = [
@@ -51,15 +51,14 @@ abstract final class AppTokens {
   static const callTop = Color(0xFF24394D);
   static const callBottom = Color(0xFF0A1017);
   static const callGlow = Color(0xFF3B8BFF);
-  static const cidnStart = Color(0xFF1E7BFF);
-  static const cidnEnd = Color(0xFF5B4CF0);
 }
 
 abstract final class AppTheme {
   static const callColor = AppTokens.lightCall;
   static const endColor = AppTokens.darkEnd;
-  // SF is supplied by Apple's OS. Android bundles Inter; no Apple font is embedded.
+  // Use Android's native Roboto; retain bundled Inter for other platforms.
   static String get fontFamily => switch (defaultTargetPlatform) {
+    TargetPlatform.android => 'Roboto',
     TargetPlatform.iOS || TargetPlatform.macOS => '.SF Pro Text',
     _ => 'Inter',
   };
@@ -90,11 +89,11 @@ abstract final class AppTheme {
     final scheme = ColorScheme(
       brightness: brightness,
       primary: accent,
-      onPrimary: Colors.white,
+      onPrimary: dark ? AppTokens.darkBg : Colors.white,
       primaryContainer: accentSoft,
       onPrimaryContainer: accent,
       secondary: accent,
-      onSecondary: Colors.white,
+      onSecondary: dark ? AppTokens.darkBg : Colors.white,
       secondaryContainer: accentSoft,
       onSecondaryContainer: text,
       tertiary: dark ? AppTokens.darkCall : AppTokens.lightCall,
@@ -122,44 +121,42 @@ abstract final class AppTheme {
       scrim: Colors.black,
       surfaceTint: Colors.transparent,
     );
-    TextStyle style(
-      double size,
-      double height,
-      FontWeight weight, [
-      double tracking = 0,
-    ]) => TextStyle(
+    TextStyle style(double size, double height, FontWeight weight) => TextStyle(
       fontFamily: fontFamily,
       fontSize: size,
       height: height / size,
       fontWeight: weight,
-      letterSpacing: size * tracking / 100,
+      letterSpacing: 0,
     );
-    // Figma type scale: Title/Large, Title/1, Title/2, Headline, Body, Callout,
-    // Subhead, Footnote, Caption and Label/Nav.
     final textTheme = TextTheme(
-      displaySmall: style(40, 48, FontWeight.w300, -1),
-      headlineLarge: style(34, 41, FontWeight.w700, -2),
-      headlineMedium: style(28, 34, FontWeight.w600, -1.5),
-      headlineSmall: style(22, 28, FontWeight.w600, -1),
-      titleLarge: style(22, 28, FontWeight.w600, -1),
-      titleMedium: style(17, 22, FontWeight.w600, -1),
-      titleSmall: style(15, 20, FontWeight.w500, -.5),
-      bodyLarge: style(17, 22, FontWeight.w400, -1),
-      bodyMedium: style(15, 20, FontWeight.w400, -.5),
-      bodySmall: style(13, 18, FontWeight.w400),
-      labelLarge: style(15, 20, FontWeight.w600, -.5),
-      labelMedium: style(12, 16, FontWeight.w500, 2),
-      labelSmall: style(11, 14, FontWeight.w600, 8),
+      displaySmall: style(40, 48, FontWeight.w300),
+      headlineLarge: style(28, 36, FontWeight.w500),
+      headlineMedium: style(24, 30, FontWeight.w500),
+      headlineSmall: style(20, 26, FontWeight.w500),
+      titleLarge: style(20, 26, FontWeight.w500),
+      titleMedium: style(16, 22, FontWeight.w500),
+      titleSmall: style(14, 20, FontWeight.w500),
+      bodyLarge: style(16, 22, FontWeight.w400),
+      bodyMedium: style(14, 20, FontWeight.w400),
+      bodySmall: style(12, 18, FontWeight.w400),
+      labelLarge: style(15, 20, FontWeight.w500),
+      labelMedium: style(12, 16, FontWeight.w500),
+      labelSmall: style(13, 18, FontWeight.w500),
     ).apply(bodyColor: text, displayColor: text);
-    final pill = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(28),
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
     );
     final fieldBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide.none,
     );
     return ThemeData(
       useMaterial3: true,
+      splashFactory: InkRipple.splashFactory,
+      splashColor: accent.withValues(alpha: .12),
+      highlightColor: Colors.transparent,
+      hoverColor: accent.withValues(alpha: .04),
+      focusColor: accent.withValues(alpha: .10),
       brightness: brightness,
       fontFamily: fontFamily,
       colorScheme: scheme,
@@ -168,7 +165,7 @@ abstract final class AppTheme {
       canvasColor: bg,
       dividerColor: separator,
       appBarTheme: AppBarTheme(
-        backgroundColor: bg,
+        backgroundColor: card,
         foregroundColor: text,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
@@ -176,36 +173,13 @@ abstract final class AppTheme {
         centerTitle: false,
         titleSpacing: 4,
         titleTextStyle: textTheme.headlineSmall,
-        iconTheme: IconThemeData(color: text, size: 24),
-        actionsIconTheme: IconThemeData(color: text, size: 24),
-        systemOverlayStyle: overlay(brightness, bg),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 80,
-        elevation: 0,
-        backgroundColor: card,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: accentSoft,
-        indicatorShape: const StadiumBorder(),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            size: 24,
-            color: states.contains(WidgetState.selected) ? accent : text2,
-          ),
-        ),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => textTheme.labelMedium!.copyWith(
-            color: states.contains(WidgetState.selected) ? text : text2,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w600
-                : FontWeight.w500,
-          ),
-        ),
+        iconTheme: IconThemeData(color: accent, size: 24),
+        actionsIconTheme: IconThemeData(color: accent, size: 24),
+        systemOverlayStyle: overlay(brightness, card),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        backgroundColor: accentSoft,
-        foregroundColor: accent,
+        backgroundColor: accent,
+        foregroundColor: scheme.onPrimary,
         elevation: 2,
         focusElevation: 2,
         hoverElevation: 3,
@@ -214,18 +188,18 @@ abstract final class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 56),
+          minimumSize: const Size(64, 52),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: pill,
+          shape: buttonShape,
           textStyle: textTheme.titleMedium,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: accent,
-          minimumSize: const Size(64, 56),
+          minimumSize: const Size(64, 52),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: pill,
+          shape: buttonShape,
           side: BorderSide(color: separator),
           textStyle: textTheme.titleMedium,
         ),
@@ -234,7 +208,7 @@ abstract final class AppTheme {
         style: TextButton.styleFrom(
           foregroundColor: accent,
           minimumSize: const Size(48, 44),
-          shape: pill,
+          shape: buttonShape,
           textStyle: textTheme.titleSmall,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         ),
@@ -266,7 +240,7 @@ abstract final class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         floatingLabelBehavior: FloatingLabelBehavior.always,
         filled: true,
-        fillColor: surface2,
+        fillColor: card,
         hintStyle: textTheme.bodyLarge?.copyWith(color: text2),
         prefixIconColor: text2,
         suffixIconColor: text2,

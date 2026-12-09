@@ -171,7 +171,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
           ),
           body: SafeArea(
             child: PageContent(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 32),

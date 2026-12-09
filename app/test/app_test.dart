@@ -1,6 +1,7 @@
 import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/screens/new_call_screen.dart';
+import 'package:connect_mobile/ui/bottom_navigation.dart';
 
 import 'auth_fakes.dart';
 import 'call_fakes.dart';
@@ -221,9 +222,14 @@ void main() {
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
       await enterAccount(tester);
-      final tabs = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      final navigation = find.byType(ConnectBottomNavigation);
+      final tabs = tester.widget<ConnectBottomNavigation>(navigation);
       expect(
-        tabs.destinations.map((item) => (item as NavigationDestination).label),
+        tester
+            .widgetList<Text>(
+              find.descendant(of: navigation, matching: find.byType(Text)),
+            )
+            .map((label) => label.data),
         ['Keypad', 'Recents', 'Contacts', 'Settings'],
       );
       expect(tabs.selectedIndex, 0);
@@ -234,6 +240,19 @@ void main() {
         tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
         '012-345-6789',
       );
+      // Switch again before the previous selection animation has finished.
+      for (final key in [
+        'recents-tab',
+        'contacts-tab',
+        'home-tab',
+        'keypad-tab',
+      ]) {
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpAndSettle();
+      expectDigits(tester, 10);
       await tapVisible(tester, find.byKey(const ValueKey('contacts-tab')));
       expect(find.text('No Contacts Yet'), findsOneWidget);
       expect(find.byKey(const ValueKey('more-tab')), findsNothing);

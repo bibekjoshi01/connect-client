@@ -29,19 +29,19 @@ class _RecoveryCodesScreenState extends State<RecoveryCodesScreen> {
       ),
       body: SafeArea(
         child: PageContent(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
             const SupportingText(
               'Keep these codes somewhere safe. They can recover both your CIDN and password. Anyone with a code can take over your account. They cannot be shown again.',
             ),
             const SizedBox(height: 14),
-            const SectionLabel('Your permanent CIDN'),
+            const SectionLabel('Your Permanent CIDN'),
             SelectableText(
               formatCidn(widget.bundle.cidn),
               key: const ValueKey('assigned-cidn'),
               style: Theme.of(context).textTheme.headlineMedium,
             ),
-            const SectionLabel('Your 10 recovery codes'),
+            const SectionLabel('Your 10 Recovery Codes'),
             SurfaceCard(
               child: SelectableText(
                 widget.bundle.codes.join('\n'),

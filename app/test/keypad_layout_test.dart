@@ -1,5 +1,6 @@
 import 'package:connect_mobile/screens/new_call_screen.dart';
 import 'package:connect_mobile/ui/app_theme.dart';
+import 'package:connect_mobile/ui/bottom_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,7 +28,10 @@ void main() {
             body: SafeArea(
               child: NewCallScreen(embedded: true, onDial: (_) {}),
             ),
-            bottomNavigationBar: const SizedBox(height: 80),
+            bottomNavigationBar: ConnectBottomNavigation(
+              selectedIndex: 0,
+              onSelected: (_) {},
+            ),
           ),
         ),
       );

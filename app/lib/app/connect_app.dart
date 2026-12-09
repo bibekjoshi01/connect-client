@@ -23,6 +23,7 @@ import '../auth/session_store.dart';
 import '../screens/auth_screen.dart';
 import '../screens/recovery_codes_screen.dart';
 import '../ui/app_theme.dart';
+import '../ui/bottom_navigation.dart';
 import '../ui/components.dart';
 
 class ConnectApp extends StatefulWidget {
@@ -578,33 +579,9 @@ class _AppHomeState extends State<_AppHome> {
           ],
         ),
       ),
-      bottomNavigationBar: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.3,
-        child: NavigationBar(
-          selectedIndex: _selectedPage,
-          onDestinationSelected: _select,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.dialpad_rounded, key: ValueKey('keypad-tab')),
-              label: 'Keypad',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.schedule_rounded, key: ValueKey('recents-tab')),
-              label: 'Recents',
-            ),
-            NavigationDestination(
-              icon: Icon(
-                Icons.person_outline_rounded,
-                key: ValueKey('contacts-tab'),
-              ),
-              label: 'Contacts',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined, key: ValueKey('home-tab')),
-              label: 'Settings',
-            ),
-          ],
-        ),
+      bottomNavigationBar: ConnectBottomNavigation(
+        selectedIndex: _selectedPage,
+        onSelected: _select,
       ),
     ),
   );

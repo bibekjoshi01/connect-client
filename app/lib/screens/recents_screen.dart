@@ -9,7 +9,7 @@ import 'contacts_screen.dart';
 
 enum _Filter { all, missed }
 
-/// Local call history with search, All/Missed filters and grouped rows.
+/// Call history with Telegram-inspired tabs, flat rows and Android typography.
 class RecentsScreen extends StatefulWidget {
   const RecentsScreen({
     super.key,
@@ -84,6 +84,7 @@ class _RecentsScreenState extends State<RecentsScreen> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.recents, widget.contacts]),
     builder: (context, _) {
+      final colors = Theme.of(context).colorScheme;
       final query = _search.text.trim().toLowerCase();
       final digits = unformatCidn(query);
       final visible = widget.recents.records.where((record) {
@@ -108,21 +109,23 @@ class _RecentsScreenState extends State<RecentsScreen> {
             titleSpacing: 20,
             title: Text(
               'Recents',
-              style: Theme.of(context).textTheme.headlineMedium,
+              style: Theme.of(context).textTheme.titleLarge,
             ),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            sliver: SliverToBoxAdapter(
+          SliverToBoxAdapter(
+            child: Material(
+              color: colors.surfaceContainerLow,
               child: Column(
                 children: [
-                  _SearchField(
-                    fieldKey: const ValueKey('search-recents'),
-                    controller: _search,
-                    onChanged: (_) => setState(() {}),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: _SearchField(
+                      fieldKey: const ValueKey('search-recents'),
+                      controller: _search,
+                      onChanged: (_) => setState(() {}),
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  _SegmentedFilter(
+                  _CallFilters(
                     value: _filter,
                     onChanged: (filter) => setState(() => _filter = filter),
                   ),
@@ -163,25 +166,30 @@ class _RecentsScreenState extends State<RecentsScreen> {
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: const EdgeInsets.only(bottom: 24),
               sliver: SliverList.list(
                 children: [
                   for (final entry in groups.entries) ...[
                     _GroupHeader(entry.key),
-                    GroupCard(
-                      indent: 68,
-                      children: [
-                        for (final record in entry.value)
-                          _RecentRow(
-                            key: ValueKey(
-                              'recent-${record.cidn}-${record.at.millisecondsSinceEpoch}',
+                    Material(
+                      color: colors.surfaceContainerLow,
+                      child: Column(
+                        children: [
+                          for (final (index, record)
+                              in entry.value.indexed) ...[
+                            if (index > 0) const Divider(height: 1, indent: 80),
+                            _RecentRow(
+                              key: ValueKey(
+                                'recent-${record.cidn}-${record.at.millisecondsSinceEpoch}',
+                              ),
+                              record: record,
+                              title: _title(record),
+                              onTap: () => widget.onCall(record.cidn),
+                              onInfo: () => _info(record),
                             ),
-                            record: record,
-                            title: _title(record),
-                            onTap: () => widget.onCall(record.cidn),
-                            onInfo: () => _info(record),
-                          ),
-                      ],
+                          ],
+                        ],
+                      ),
                     ),
                   ],
                 ],
@@ -222,7 +230,7 @@ class _SearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final shape = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide.none,
     );
     return TextField(
@@ -232,11 +240,11 @@ class _SearchField extends StatelessWidget {
       textInputAction: TextInputAction.search,
       style: Theme.of(context).textTheme.bodyLarge,
       decoration: InputDecoration(
-        hintText: 'Search',
+        hintText: 'Search Calls',
         isDense: true,
         filled: true,
         fillColor: colors.surfaceContainerHigh,
-        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
         border: shape,
         enabledBorder: shape,
         focusedBorder: shape,
@@ -269,90 +277,67 @@ class _SearchField extends StatelessWidget {
   }
 }
 
-/// Segmented control: one track, a sliding selection and equal segments.
-class _SegmentedFilter extends StatelessWidget {
-  const _SegmentedFilter({required this.value, required this.onChanged});
+/// Equal-width call filters with the active tab marked by a blue underline.
+class _CallFilters extends StatelessWidget {
+  const _CallFilters({required this.value, required this.onChanged});
   final _Filter value;
   final ValueChanged<_Filter> onChanged;
-
-  static const _items = [(_Filter.all, 'All'), (_Filter.missed, 'Missed')];
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final still = MediaQuery.disableAnimationsOf(context);
-    final index = _items.indexWhere((item) => item.$1 == value);
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final width = box.maxWidth / _items.length;
-          return Stack(
-            children: [
-              AnimatedPositioned(
-                duration: still
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                left: index * width,
-                top: 0,
-                bottom: 0,
-                width: width,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: dark
-                        ? colors.surfaceContainerHighest
-                        : colors.surfaceBright,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: dark
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: .08),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                  ),
-                ),
-              ),
-              Row(
-                children: [
-                  for (final (filter, label) in _items)
-                    Expanded(
-                      child: Semantics(
-                        button: true,
-                        selected: filter == value,
-                        child: InkWell(
-                          key: ValueKey('filter-${filter.name}'),
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => onChanged(filter),
-                          child: Center(
-                            child: Text(
-                              label,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: filter == value
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: colors.onSurface,
-                              ),
+    return SizedBox(
+      height: MediaQuery.textScalerOf(context).scale(20) + 24,
+      child: Row(
+        children: [
+          for (final (filter, label) in const [
+            (_Filter.all, 'All'),
+            (_Filter.missed, 'Missed'),
+          ])
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: filter == value,
+                child: InkWell(
+                  key: ValueKey('filter-${filter.name}'),
+                  onTap: () => onChanged(filter),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            label,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: filter == value
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                      AnimatedContainer(
+                        duration: still
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        height: 3,
+                        width: 48,
+                        decoration: BoxDecoration(
+                          color: filter == value
+                              ? colors.primary
+                              : Colors.transparent,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(3),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ],
-          );
-        },
+            ),
+        ],
       ),
     );
   }
@@ -363,14 +348,14 @@ class _GroupHeader extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 22, 16, 8),
+    padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
     child: Semantics(
       header: true,
       child: Text(
         text,
         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          fontWeight: FontWeight.w600,
+          color: Theme.of(context).colorScheme.primary,
+          fontWeight: FontWeight.w500,
         ),
       ),
     ),
@@ -404,12 +389,12 @@ class _RecentRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 60),
+        constraints: const BoxConstraints(minHeight: 76),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+          padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
           child: Row(
             children: [
-              PersonAvatar(title, radius: 20, tint: avatarTint(record.cidn)),
+              PersonAvatar(title, radius: 24, tint: avatarTint(record.cidn)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -420,8 +405,7 @@ class _RecentRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleMedium?.copyWith(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: missed ? colors.error : colors.onSurface,
                       ),
                     ),
@@ -435,9 +419,7 @@ class _RecentRow extends StatelessWidget {
                               ? Icons.south_west_rounded
                               : Icons.north_east_rounded,
                           size: 14,
-                          color: missed
-                              ? colors.error
-                              : colors.onSurfaceVariant,
+                          color: missed ? colors.error : colors.tertiary,
                         ),
                         const SizedBox(width: 6),
                         Flexible(
@@ -459,7 +441,7 @@ class _RecentRow extends StatelessWidget {
               Text(
                 // The group header already names the day.
                 _clock(record.at),
-                style: theme.textTheme.bodyMedium?.copyWith(
+                style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
               ),
@@ -504,7 +486,7 @@ class _Empty extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w500,
             ),
           ),
           if (body != null) ...[

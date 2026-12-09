@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../ui/app_theme.dart';
-
 import '../ui/components.dart';
 import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
@@ -198,80 +196,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        Material(
-          borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [AppTokens.cidnStart, AppTokens.cidnEnd],
-              ),
+        SurfaceCard(
+          padding: EdgeInsets.zero,
+          child: InkWell(
+            key: const ValueKey('my-cidn'),
+            onTap: () => _open(
+              MyCallIdScreen(username: widget.username, cidn: widget.cidn),
             ),
-            child: InkWell(
-              key: const ValueKey('my-cidn'),
-              onTap: () => _open(
-                MyCallIdScreen(username: widget.username, cidn: widget.cidn),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'YOUR CIDN',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: Colors.white.withValues(alpha: .78),
-                      ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Your CIDN',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.primary,
                     ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              formatCidn(widget.cidn),
-                              style: theme.textTheme.headlineMedium?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            formatCidn(widget.cidn),
+                            style: theme.textTheme.headlineMedium?.copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        IconButton(
-                          tooltip: 'Copy your CIDN',
-                          color: Colors.white,
-                          style: IconButton.styleFrom(
-                            backgroundColor: Colors.white.withValues(alpha: .2),
-                            fixedSize: const Size(40, 40),
-                            minimumSize: const Size(40, 40),
-                          ),
-                          onPressed: _copyCidn,
-                          icon: const Icon(Icons.copy_rounded, size: 18),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Share it so people can reach you on Connect.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withValues(alpha: .85),
                       ),
+                      const SizedBox(width: 12),
+                      IconButton(
+                        tooltip: 'Copy Your CIDN',
+                        color: colors.primary,
+                        onPressed: _copyCidn,
+                        icon: const Icon(Icons.copy_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Share this number so people can call you.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-        const SectionLabel('Settings'),
+        const SectionLabel('App'),
         GroupCard(
           children: [
             _row(
