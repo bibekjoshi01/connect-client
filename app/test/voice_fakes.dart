@@ -83,7 +83,11 @@ class FakeAudioDevice implements AudioDevice {
     source.add(
       AudioEvent(
         callId,
-        security: AudioSecurity(local: 'a' * 64, peer: 'b' * 64),
+        security: AudioSecurity(
+          local: 'a' * 64,
+          peer: 'b' * 64,
+          comparison: '01' * 12,
+        ),
       ),
     );
   }
@@ -94,6 +98,7 @@ class FakeAudioDevice implements AudioDevice {
     CallAudioContext context,
     String fingerprint, {
     required bool replace,
+    String? comparison,
   }) async {
     verifications++;
   }

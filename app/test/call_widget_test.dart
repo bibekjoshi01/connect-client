@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
+import 'package:connect_mobile/calling/call_platform.dart';
+import 'package:connect_mobile/calling/audio_device.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/calling/media_transport.dart';
 import 'package:connect_mobile/contacts/contacts.dart';
 import 'package:connect_mobile/screens/call_screen.dart';
 import 'package:connect_mobile/recents/recents.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_fakes.dart';
@@ -99,6 +102,208 @@ boot(
 }
 
 void main() {
+  testWidgets('background notification Answer resumes into connected call UI', (
+    tester,
+  ) async {
+    const channel = MethodChannel('connect/call_system');
+    Map<String, dynamic>? action;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'initialize') return true;
+      if (call.method == 'action') {
+        final queued = action;
+        action = null;
+        return queued;
+      }
+      if (call.method == 'capabilities') return {'push': false};
+      return null;
+    });
+    final sockets = <FakeSignalConnection>[];
+    final calls = CallController(
+      connect: (_) async {
+        final socket = FakeSignalConnection();
+        sockets.add(socket);
+        return socket;
+      },
+    );
+    final audio = FakeAudioDevice(), media = FakeMediaConnection();
+    final auth = AuthController(
+      api: FakeAuthApi(),
+      store: MemorySessionStore()..value = testSession(),
+    );
+    final voice = fixtureVoice(
+      calls,
+      () => auth.session,
+      audio: audio,
+      media: media,
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      resumeApp(tester);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+      await tester.pump();
+    });
+    await tester.pumpWidget(
+      ConnectApp(
+        auth: auth,
+        calls: calls,
+        voice: voice,
+        platform: CallPlatform(channel: channel, enabled: true),
+        contactsStore: (_, _) => MemoryContactsStore(),
+        recentsStore: (_, _) => MemoryRecentsStore(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    sockets.first.event(const SignalEvent(type: 'ready'));
+    sockets.first.event(
+      SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+    );
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    sockets.first.stream.addError(const SignalingFailure('unavailable'));
+    await tester.pumpAndSettle();
+    expect(calls.status, SignalingStatus.offline);
+    action = {'call_id': signalCallId, 'action': 'answer'};
+    resumeApp(tester);
+    await tester.pumpAndSettle();
+    expect(sockets, hasLength(2));
+    final restored = sockets.last;
+    restored.event(const SignalEvent(type: 'ready'));
+    await tester.pump();
+    expect(restored.commands, isEmpty);
+    restored.event(
+      SignalEvent(type: 'call', call: callSnapshot(incoming: true, version: 2)),
+    );
+    await tester.pumpAndSettle();
+    expect(restored.commands.map((c) => c['type']), ['accept']);
+    restored.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.accepted,
+          version: 3,
+        ),
+      ),
+    );
+    restored.event(
+      SignalEvent(
+        type: 'ack',
+        requestId: restored.commands.single['request_id'],
+        callId: signalCallId,
+      ),
+    );
+    await tester.pumpAndSettle();
+    restored.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.connected,
+          version: 4,
+        ),
+      ),
+    );
+    media.source.add(MediaEvent.packet(voicePacket(0)));
+    await tester.pumpAndSettle();
+    expect(voice.status.name, 'active');
+    expect(audio.starts, 1);
+    expect(find.textContaining('Connected ·'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      null,
+    );
+    await tester.pump();
+  });
+  testWidgets(
+    'call emojis require explicit comparison and reject a stale connection',
+    (tester) async {
+      final audio = FakeAudioDevice(), media = FakeMediaConnection();
+      final (_, socket, _, _) = await boot(tester, audio: audio, media: media);
+      socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'accept-call');
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.accepted,
+            version: 2,
+          ),
+        ),
+      );
+      socket.event(
+        SignalEvent(
+          type: 'ack',
+          requestId: socket.commands.last['request_id'],
+          callId: signalCallId,
+        ),
+      );
+      await tester.pumpAndSettle();
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.connected,
+            version: 3,
+          ),
+        ),
+      );
+      media.source.add(MediaEvent.packet(voicePacket(0)));
+      await tester.pumpAndSettle();
+      await tap(tester, 'verify-encryption');
+      expect(find.text('Compare Call Emojis'), findsWidgets);
+      expect(find.text('1. Cat'), findsOneWidget);
+      expect(find.text('12. Cat'), findsOneWidget);
+      expect(find.textContaining('aaaaaaaa'), findsNothing);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('confirm-emoji-match')),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      // A fresh native connection invalidates a dialog opened for the old one.
+      audio.source.add(
+        AudioEvent(
+          signalCallId,
+          security: AudioSecurity(
+            local: 'a' * 64,
+            peer: 'b' * 64,
+            comparison: '02' * 12,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, 'confirm-emoji-match');
+      expect(audio.verifications, 0);
+      await tap(tester, 'verify-encryption');
+      expect(find.text('1. Mouse'), findsOneWidget);
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await tap(tester, 'confirm-emoji-match');
+      expect(audio.verifications, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('ordinary connection setup stays local to call actions', (
     tester,
   ) async {

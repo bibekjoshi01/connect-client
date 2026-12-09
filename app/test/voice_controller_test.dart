@@ -88,6 +88,36 @@ class VoiceFixture {
 }
 
 void main() {
+  test('only the current active TLS comparison can verify a device', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    await f.connected();
+    final previous = f.voice.security!;
+    f.audio.source.add(
+      AudioEvent(
+        signalCallId,
+        security: AudioSecurity(
+          local: previous.local,
+          peer: previous.peer,
+          comparison: '02' * 12,
+        ),
+      ),
+    );
+    await expectLater(f.voice.verifyPeer(previous), throwsStateError);
+    expect(f.audio.verifications, 0);
+    await f.voice.verifyPeer(f.voice.security!);
+    expect(f.audio.verifications, 1);
+    expect(f.voice.security!.compared, isTrue);
+    expect(f.voice.security!.comparison, '02' * 12);
+    f.audio.source.add(
+      AudioEvent(
+        signalCallId,
+        security: AudioSecurity(local: previous.local, peer: previous.peer),
+      ),
+    );
+    await expectLater(f.voice.verifyPeer(f.voice.security!), throwsStateError);
+    expect(f.audio.verifications, 1);
+  });
   test(
     'server-connected media is not active until endpoint authentication',
     () async {

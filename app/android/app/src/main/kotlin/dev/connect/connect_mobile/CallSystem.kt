@@ -243,8 +243,7 @@ class CallSystem(private val app: ConnectApplication) {
                 }
                 "isForeground" -> result.success(activity != null)
                 "action" -> {
-                    result.success(pendingAction)
-                    pendingAction = null
+                    result.success(takeAction())
                 }
                 "notificationPermission" -> {
                     val host = activity
@@ -562,7 +561,7 @@ class CallSystem(private val app: ConnectApplication) {
         if (!MessageDigest.isEqual(nonce.toByteArray(), expected.toByteArray())) return false
         val kind = intent.getStringExtra("call_action") ?: "open"
         if (kind !in setOf("open", "answer", "end")) return false
-        pendingAction = mapOf("call_id" to id, "action" to kind)
+        queueAction(id, kind)
         channel?.invokeMethod("actionAvailable", null)
         if (kind == "end" && current?.id == id) end(id)
         return true
@@ -570,9 +569,25 @@ class CallSystem(private val app: ConnectApplication) {
 
     internal fun action(id: String, kind: String) {
         if (current?.id != id) return
-        pendingAction = mapOf("call_id" to id, "action" to kind)
+        queueAction(id, kind)
         channel?.invokeMethod("actionAvailable", null)
     }
+
+    // Full-screen/content intents may arrive after the Answer PendingIntent.
+    // Opening the screen must never replace the user's explicit call action.
+    private fun queueAction(id: String, kind: String) {
+        val old = pendingAction
+        if (old?.get("call_id") == id && actionPriority(old["action"]) > actionPriority(kind)) return
+        pendingAction = mapOf("call_id" to id, "action" to kind)
+    }
+
+    private fun actionPriority(kind: String?) = when (kind) {
+        "end", "platform_error" -> 3
+        "answer" -> 2
+        else -> 1
+    }
+
+    internal fun takeAction(): Map<String, String>? = pendingAction.also { pendingAction = null }
 
     private fun launchAnswer(id: String) {
         val intent =

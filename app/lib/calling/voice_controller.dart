@@ -430,6 +430,12 @@ class VoiceController extends ChangeNotifier {
     if (identity == null || context == null || id == null || controlsBusy) {
       throw StateError('Peer verification is unavailable');
     }
+    if (!identity.changed &&
+        (identity.comparison == null || status != VoiceStatus.active)) {
+      throw StateError(
+        'Emoji verification requires the active secure connection',
+      );
+    }
     controlsBusy = true;
     _emit();
     try {
@@ -438,6 +444,7 @@ class VoiceController extends ChangeNotifier {
         context,
         identity.peer,
         replace: identity.changed,
+        comparison: identity.comparison,
       );
       if (!_disposed && identical(security, identity)) {
         security = AudioSecurity(
@@ -445,6 +452,8 @@ class VoiceController extends ChangeNotifier {
           peer: identity.peer,
           verified: true,
           changed: identity.changed,
+          comparison: identity.comparison,
+          compared: !identity.changed,
         );
       }
     } finally {
@@ -628,7 +637,7 @@ class VoiceController extends ChangeNotifier {
       'permission' => 'Microphone permission is required for voice calls.',
       'interrupted' => 'Audio was interrupted. Please call again.',
       'network' => 'The voice connection was lost. Please call again.',
-      'key_changed' => 'This person’s security key changed. Verify their fingerprint before calling again.',
+      'key_changed' => 'This person’s security key changed. Review their device emojis before calling again.',
       'security' => 'The secure connection could not be verified. No unencrypted fallback was used.',
       _ =>
         'Voice audio could not start. Check microphone access and try again.',

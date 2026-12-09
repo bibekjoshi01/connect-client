@@ -32,6 +32,7 @@ class ConnectApp extends StatefulWidget {
     this.auth,
     this.calls,
     this.voice,
+    this.platform,
     this.contactsStore,
     this.recentsStore,
   });
@@ -42,6 +43,9 @@ class ConnectApp extends StatefulWidget {
   /// The app owns and disposes the calling controller too.
   final CallController? calls;
   final VoiceController? voice;
+
+  /// The app owns the platform bridge, including an injected test instance.
+  final CallPlatform? platform;
   final ContactsStoreFactory? contactsStore;
   final RecentsStoreFactory? recentsStore;
   @override
@@ -87,7 +91,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
           connect: MediaTransport(_auth.api.baseUrl).connect,
           session: () => _auth.session,
         );
-    _platform = CallPlatform()..bind(_calls, _voice);
+    _platform = (widget.platform ?? CallPlatform())..bind(_calls, _voice);
     _voice.addListener(_voiceChanged);
     _calls.addListener(_callsChanged);
     _auth.addListener(_changed);

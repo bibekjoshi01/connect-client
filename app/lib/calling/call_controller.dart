@@ -32,6 +32,7 @@ class CallController extends ChangeNotifier {
   String? _pendingType;
   String? _pendingCallId;
   int _epoch = 0;
+  int? _callSnapshotEpoch;
   bool _foreground = true;
   bool _disposed = false;
   SignalingStatus _status = SignalingStatus.offline;
@@ -42,6 +43,11 @@ class CallController extends ChangeNotifier {
   CallSnapshot? get call => _call;
   String? get message => _message;
   bool get busy => _pendingId != null;
+
+  /// Retained/local terminal state is not authority for a notification action
+  /// after reconnect. Wait for a call snapshot on the current authenticated leg.
+  bool get hasCurrentCallSnapshot =>
+      _status == SignalingStatus.ready && _callSnapshotEpoch == _epoch;
 
   void _emit() {
     if (!_disposed) notifyListeners();
@@ -190,14 +196,19 @@ class CallController extends ChangeNotifier {
     final previous = _call;
     if (previous?.id == value.id) {
       if (value.version <= previous!.version) return;
-      final pendingWake =
+      final disconnectedSnapshot =
+          !hasCurrentCallSnapshot &&
           previous.ended &&
-          previous.reason == "disconnected" &&
+          previous.reason == 'disconnected';
+      final pendingWake =
+          disconnectedSnapshot &&
+          previous.incoming &&
           value.phase == CallPhase.ringing;
+      final terminalUpdate = disconnectedSnapshot && value.ended;
       if (previous.peerCidn != value.peerCidn ||
           previous.incoming != value.incoming ||
           (!pendingWake && value.phase.index < previous.phase.index) ||
-          (previous.ended && !pendingWake)) {
+          (previous.ended && !pendingWake && !terminalUpdate)) {
         _lost('unavailable');
         return;
       }
@@ -221,6 +232,7 @@ class CallController extends ChangeNotifier {
     }
     if (previous?.id != value.id) _ending = false;
     _call = value;
+    _callSnapshotEpoch = _epoch;
     if (_restoring) _cancelResume();
     _message = null;
     if (value.ended) _clearPending();
@@ -347,6 +359,7 @@ class CallController extends ChangeNotifier {
 
   void _resetTransport() {
     _epoch++;
+    _callSnapshotEpoch = null;
     _clearPending();
     final subscription = _subscription;
     _subscription = null;

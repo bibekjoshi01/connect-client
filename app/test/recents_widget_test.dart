@@ -17,13 +17,18 @@ class FailingHistoryStore extends MemoryRecentsStore {
   }
 }
 
-CallRecord entry(int minute) => CallRecord(
-  cidn: '9876543210',
-  username: 'bob',
+CallRecord entry(
+  int minute, {
+  String cidn = '9876543210',
+  String username = 'bob',
+  bool answered = false,
+}) => CallRecord(
+  cidn: cidn,
+  username: username,
   incoming: true,
-  answered: false,
+  answered: answered,
   at: DateTime(2026, 12, 9, 9, minute),
-  seconds: 0,
+  seconds: answered ? 60 : 0,
 );
 
 Finder rowFor(CallRecord record) => find.byKey(
@@ -58,10 +63,141 @@ Future<(RecentsController, List<String>)> mountHistory(
 }
 
 void main() {
+  testWidgets('consecutive calls across midnight remain one group', (
+    tester,
+  ) async {
+    final latest = entry(1);
+    final older = CallRecord(
+      cidn: latest.cidn,
+      username: latest.username,
+      incoming: true,
+      answered: false,
+      at: DateTime(2026, 12, 8, 23, 59),
+      seconds: 0,
+    );
+    await mountHistory(tester, MemoryRecentsStore([latest, older]));
+    expect(rowFor(latest), findsOneWidget);
+    expect(rowFor(older), findsNothing);
+    expect(find.text(' (2)'), findsOneWidget);
+  });
+
+  testWidgets('a full history group remains readable at large text size', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mountHistory(
+      tester,
+      MemoryRecentsStore([
+        for (var minute = 1; minute <= maxRecents; minute++) entry(minute),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(' ($maxRecents)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'consecutive calls share a counted row and group deletion keeps other runs',
+    (tester) async {
+      final latest = entry(45), previous = entry(44), older = entry(42);
+      final other = entry(43, cidn: '1234567890', username: 'alice');
+      final store = MemoryRecentsStore([latest, previous, other, older]);
+      final (recents, calls) = await mountHistory(tester, store);
+      expect(rowFor(latest), findsOneWidget);
+      expect(rowFor(previous), findsNothing);
+      expect(rowFor(other), findsOneWidget);
+      expect(rowFor(older), findsOneWidget);
+      expect(find.text(' (2)'), findsOneWidget);
+      expect(recents.records, hasLength(4));
+      await tester.tap(rowFor(latest));
+      await tester.pumpAndSettle();
+      expect(find.text('Call @bob?'), findsOneWidget);
+      expect(calls, isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.longPress(rowFor(latest));
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('delete-selected-recents')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-action')));
+      await tester.pumpAndSettle();
+      expect(recents.records, [other, older]);
+      expect(await store.read(), [other, older]);
+      expect(calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'search and missed filters cannot merge runs across a hidden caller',
+    (tester) async {
+      final latest = entry(45, answered: true),
+          previous = entry(44),
+          older = entry(42);
+      final other = entry(
+        43,
+        cidn: '1234567890',
+        username: 'alice',
+        answered: true,
+      );
+      await mountHistory(
+        tester,
+        MemoryRecentsStore([latest, previous, other, older]),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('search-recents')),
+        'bob',
+      );
+      await tester.pumpAndSettle();
+      expect(rowFor(latest), findsOneWidget);
+      expect(rowFor(older), findsOneWidget);
+      expect(rowFor(other), findsNothing);
+      expect(find.text(' (2)'), findsOneWidget);
+      expect(find.text(' (3)'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('filter-missed')));
+      await tester.pumpAndSettle();
+      expect(rowFor(previous), findsOneWidget);
+      expect(rowFor(older), findsOneWidget);
+      expect(rowFor(latest), findsNothing);
+      expect(find.text(' (2)'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a new call joining a selected group is not silently selected for deletion',
+    (tester) async {
+      final latest = entry(44), previous = entry(43), newCall = entry(45);
+      final store = MemoryRecentsStore([latest, previous]);
+      final (recents, calls) = await mountHistory(tester, store);
+      await tester.longPress(rowFor(latest));
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      await recents.add(newCall);
+      await tester.pumpAndSettle();
+      expect(find.text(' (3)'), findsOneWidget);
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isNull);
+      await tester.tap(find.byKey(const ValueKey('delete-selected-recents')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-action')));
+      await tester.pumpAndSettle();
+      expect(recents.records, [newCall]);
+      expect(await store.read(), [newCall]);
+      expect(calls, isEmpty);
+    },
+  );
+
   testWidgets(
     'long press selects multiple instances and deletion requires confirmation',
     (tester) async {
-      final first = entry(41), second = entry(42), third = entry(43);
+      final first = entry(41),
+          second = entry(42, cidn: '1234567890'),
+          third = entry(43);
       final store = MemoryRecentsStore([third, second, first]);
       final (recents, calls) = await mountHistory(tester, store);
       await tester.longPress(rowFor(first));

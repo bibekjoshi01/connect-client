@@ -8,9 +8,13 @@ class AudioSecurity {
     required this.peer,
     this.verified = false,
     this.changed = false,
+    this.comparison,
+    this.compared = false,
   });
   final String local, peer;
   final bool verified, changed;
+  final String? comparison;
+  final bool compared;
 }
 
 class CallAudioContext {
@@ -63,6 +67,7 @@ abstract interface class AudioDevice {
     CallAudioContext context,
     String fingerprint, {
     required bool replace,
+    String? comparison,
   });
   Future<bool> receive(String callId, Uint8List packet);
   Future<bool> mute(String callId, bool value);
@@ -87,10 +92,14 @@ class NativeAudioDevice implements AudioDevice {
           args['value'] is Map) {
         final value = args['value'] as Map;
         final local = value['local'], peer = value['peer'];
+        final comparison = value['comparison'];
         if (local is String &&
             peer is String &&
             RegExp(r'^[0-9a-f]{64}$').hasMatch(local) &&
-            RegExp(r'^[0-9a-f]{64}$').hasMatch(peer)) {
+            RegExp(r'^[0-9a-f]{64}$').hasMatch(peer) &&
+            (comparison == null ||
+                comparison is String &&
+                    RegExp(r'^[0-9a-f]{24}$').hasMatch(comparison))) {
           _events.add(
             AudioEvent(
               id,
@@ -99,6 +108,9 @@ class NativeAudioDevice implements AudioDevice {
                 peer: peer,
                 verified: value['verified'] == true,
                 changed: call.method == 'keyChanged',
+                comparison: call.method == 'keyChanged'
+                    ? null
+                    : comparison as String?,
               ),
             ),
           );
@@ -149,13 +161,16 @@ class NativeAudioDevice implements AudioDevice {
     CallAudioContext context,
     String fingerprint, {
     required bool replace,
+    String? comparison,
   }) async {
-    await _channel.invokeMethod<bool>('verifyPeer', {
+    final saved = await _channel.invokeMethod<bool>('verifyPeer', {
       'call_id': callId,
       ...context.toJson(),
       'fingerprint': fingerprint,
       'replace': replace,
+      'comparison': comparison,
     });
+    if (saved != true) throw StateError('Verification was not saved');
   }
 
   @override

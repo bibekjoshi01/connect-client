@@ -52,12 +52,13 @@ class EndpointTlsTest {
         private val bPin = Pins()
         val a = EndpointTls(endpointEngine(first.first, pin, false).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
             CallBinding("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "0123456789", "9876543210", "https://connect.test"), pin,
-            { aWire.add(it); captured.add(it.clone()) }, { fp, verified ->
+            { aWire.add(it); captured.add(it.clone()) }, { fp, verified, code ->
+                assertNull(code) // Host JDK has no Android platform exporter.
                 assertEquals(second.second, fp); assertFalse(verified); aReady = true
             }, { true })
         val b = EndpointTls(endpointEngine(second.first, bPin, true).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
             CallBinding(reverseId, "9876543210", "0123456789", remoteOrigin), bPin,
-            { bWire.add(it); captured.add(it.clone()) }, { fp, _ ->
+            { bWire.add(it); captured.add(it.clone()) }, { fp, _, _ ->
                 assertEquals(first.second, fp); bReady = true
             }, { received.add(it); true })
         fun start() { b.begin(); a.begin(); drain() }

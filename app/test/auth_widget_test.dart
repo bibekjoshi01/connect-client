@@ -60,7 +60,7 @@ Future<void> saveCodes(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('local fingerprint can be compared without an active call', (
+  testWidgets('device emojis can be compared without exposing a fingerprint', (
     tester,
   ) async {
     const channel = MethodChannel('connect/audio');
@@ -87,7 +87,10 @@ void main() {
     await tap(tester, find.text('Privacy & Device'));
     await tap(tester, find.byKey(const ValueKey('show-security-fingerprint')));
     expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text(List.filled(8, 'aaaaaaaa').join(' ')), findsOneWidget);
+    expect(find.text('Your Device Emojis'), findsWidgets);
+    expect(find.text(List.filled(8, 'aaaaaaaa').join(' ')), findsNothing);
+    expect(find.text('1. Scooter'), findsOneWidget);
+    expect(find.text('12. Scooter'), findsOneWidget);
     await tap(tester, find.text('Close'));
     expect(find.byType(AlertDialog), findsNothing);
   });

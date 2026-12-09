@@ -30,17 +30,19 @@ class PrivateMediaDeviceTest {
         val bWire = ArrayDeque<ByteArray>()
         var aReady = false
         var bReady = false
+        var aCode: String? = null
+        var bCode: String? = null
         val sender = NativeVoice.create(1, 65534, 0xfffff000)
         val receiver = NativeVoice.create(2, 0, 0)
         assertTrue(sender != 0L && receiver != 0L)
         val a = EndpointTls(endpointEngine(identityA.keys, identityA, false),
             CallBinding(call, "0123456789", "9876543210", origin), identityA,
-            { aWire.add(it) }, { peer, _ -> assertEquals(identityB.fingerprint, peer); aReady = true },
-            { NativeVoice.receive(sender, it) })
+            { aWire.add(it) }, { peer, _, code -> assertEquals(identityB.fingerprint, peer); aReady = true; aCode = code },
+            { NativeVoice.receive(sender, it) }, ::callComparison)
         val b = EndpointTls(endpointEngine(identityB.keys, identityB, true),
             CallBinding(call, "9876543210", "0123456789", origin), identityB,
-            { bWire.add(it) }, { peer, _ -> assertEquals(identityA.fingerprint, peer); bReady = true },
-            { NativeVoice.receive(receiver, it) })
+            { bWire.add(it) }, { peer, _, code -> assertEquals(identityA.fingerprint, peer); bReady = true; bCode = code },
+            { NativeVoice.receive(receiver, it) }, ::callComparison)
         fun drain() {
             repeat(100) {
                 if (aWire.isEmpty() && bWire.isEmpty()) return
@@ -52,6 +54,36 @@ class PrivateMediaDeviceTest {
         try {
             b.begin(); a.begin(); drain()
             assertTrue(aReady && bReady)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+            assertNotNull(aCode)
+            assertEquals(24, aCode!!.length)
+            assertEquals(aCode, bCode)
+            // Same identities and call binding, fresh TLS connection: a fresh
+            // exporter must produce a different shared comparison sequence.
+            val nextA = ArrayDeque<ByteArray>()
+            val nextB = ArrayDeque<ByteArray>()
+            var nextACode: String? = null
+            var nextBCode: String? = null
+            val aa = EndpointTls(endpointEngine(identityA.keys, identityA, false),
+                CallBinding(call, "0123456789", "9876543210", origin), identityA,
+                { nextA.add(it) }, { _, _, code -> nextACode = code }, { true }, ::callComparison)
+            val bb = EndpointTls(endpointEngine(identityB.keys, identityB, true),
+                CallBinding(call, "9876543210", "0123456789", origin), identityB,
+                { nextB.add(it) }, { _, _, code -> nextBCode = code }, { true }, ::callComparison)
+            try {
+                bb.begin(); aa.begin()
+                repeat(100) {
+                    while (nextA.isNotEmpty()) bb.receive(nextA.removeFirst())
+                    while (nextB.isNotEmpty()) aa.receive(nextB.removeFirst())
+                }
+                assertNotNull(nextACode)
+                assertEquals(nextACode, nextBCode)
+                assertNotEquals(aCode, nextACode)
+            } finally { aa.close(); bb.close() }
+            } else {
+                assertNull(aCode)
+                assertNull(bCode)
+            }
             var energy = 0L
             var reverseEnergy = 0L
             repeat(12) { frame ->

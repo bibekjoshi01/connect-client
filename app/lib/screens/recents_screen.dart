@@ -36,7 +36,7 @@ class _RecentsScreenState extends State<RecentsScreen> {
   Set<CallRecord> get _selection =>
       _selected.where(widget.recents.records.contains).toSet();
 
-  void _toggleSelection(CallRecord record) {
+  void _toggleSelection(List<CallRecord> records) {
     if (_deleting || widget.recents.loading || widget.recents.error != null) {
       return;
     }
@@ -44,7 +44,11 @@ class _RecentsScreenState extends State<RecentsScreen> {
       _selected.removeWhere(
         (record) => !widget.recents.records.contains(record),
       );
-      if (!_selected.remove(record)) _selected.add(record);
+      if (records.every(_selected.contains)) {
+        _selected.removeAll(records);
+      } else {
+        _selected.addAll(records);
+      }
     });
   }
 
@@ -170,16 +174,23 @@ class _RecentsScreenState extends State<RecentsScreen> {
       final selecting = selected.isNotEmpty;
       final query = _search.text.trim().toLowerCase();
       final digits = unformatCidn(query);
-      final visible = widget.recents.records.where((record) {
+      bool matches(CallRecord record) {
         if (_filter == _Filter.missed && !record.missed) return false;
         if (query.isEmpty) return true;
         return _title(record).toLowerCase().contains(query) ||
             record.username.toLowerCase().contains(query) ||
             (digits.isNotEmpty && record.cidn.contains(digits));
-      }).toList();
-      final groups = <String, List<CallRecord>>{};
-      for (final record in visible) {
-        groups.putIfAbsent(_dayLabel(record.at), () => []).add(record);
+      }
+
+      // Group the actual timeline first: filtering out another caller must not
+      // turn two separate runs into one combined row.
+      final visible = _consecutiveCalls(widget.recents.records)
+          .map((run) => run.where(matches).toList())
+          .where((run) => run.isNotEmpty)
+          .toList();
+      final groups = <String, List<List<CallRecord>>>{};
+      for (final run in visible) {
+        groups.putIfAbsent(_dayLabel(run.first.at), () => []).add(run);
       }
       return CustomScrollView(
         key: const ValueKey('recents-list'),
@@ -207,11 +218,16 @@ class _RecentsScreenState extends State<RecentsScreen> {
                 IconButton(
                   key: const ValueKey('delete-selected-recents'),
                   tooltip: 'Delete selected calls',
+                  color: colors.error,
+                  disabledColor: colors.error.withValues(alpha: .38),
                   onPressed: _deleting ? null : _deleteSelected,
                   icon: _deleting
-                      ? const SizedBox.square(
+                      ? SizedBox.square(
                           dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.error,
+                          ),
                         )
                       : const Icon(Icons.delete_outline_rounded),
                 ),
@@ -281,24 +297,28 @@ class _RecentsScreenState extends State<RecentsScreen> {
                       color: colors.surfaceContainerLow,
                       child: Column(
                         children: [
-                          for (final (index, record)
-                              in entry.value.indexed) ...[
+                          for (final (index, run) in entry.value.indexed) ...[
                             if (index > 0) const Divider(height: 1, indent: 80),
                             _RecentRow(
                               key: ValueKey(
-                                'recent-${record.cidn}-${record.at.millisecondsSinceEpoch}',
+                                'recent-${run.first.cidn}-${run.first.at.millisecondsSinceEpoch}',
                               ),
-                              record: record,
-                              title: _title(record),
+                              record: run.first,
+                              title: _title(run.first),
+                              count: run.length,
                               selecting: selecting,
-                              selected: selected.contains(record),
-                              onLongPress: () => _toggleSelection(record),
+                              selected: run.every(selected.contains)
+                                  ? true
+                                  : run.any(selected.contains)
+                                  ? null
+                                  : false,
+                              onLongPress: () => _toggleSelection(run),
                               onTap: _deleting
                                   ? null
                                   : selecting
-                                  ? () => _toggleSelection(record)
-                                  : () => _confirmCall(record),
-                              onInfo: () => _info(record),
+                                  ? () => _toggleSelection(run)
+                                  : () => _confirmCall(run.first),
+                              onInfo: () => _info(run.first),
                             ),
                           ],
                         ],
@@ -312,6 +332,18 @@ class _RecentsScreenState extends State<RecentsScreen> {
       );
     },
   );
+}
+
+List<List<CallRecord>> _consecutiveCalls(List<CallRecord> records) {
+  final runs = <List<CallRecord>>[];
+  for (final record in records) {
+    if (runs.isNotEmpty && runs.last.first.cidn == record.cidn) {
+      runs.last.add(record);
+    } else {
+      runs.add([record]);
+    }
+  }
+  return runs;
 }
 
 String _dayLabel(DateTime at) {
@@ -485,18 +517,36 @@ class _RecentRow extends StatelessWidget {
     required this.onLongPress,
     required this.selecting,
     required this.selected,
+    required this.count,
   });
   final CallRecord record;
   final String title;
   final VoidCallback? onTap;
   final VoidCallback onInfo;
   final VoidCallback onLongPress;
-  final bool selecting, selected;
+  final bool selecting;
+  final bool? selected;
+  final int count;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final missed = record.missed;
+    final stackTime =
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(14) > 21;
+    final time = Text(
+      _clock(record.at),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: colors.onSurfaceVariant,
+      ),
+    );
+    final titleStyle = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w500,
+      color: missed ? colors.error : colors.onSurface,
+    );
     final detail = missed
         ? 'Missed'
         : record.answered
@@ -507,7 +557,7 @@ class _RecentRow extends StatelessWidget {
     return Semantics(
       selected: selecting ? selected : null,
       child: Material(
-        color: selected ? colors.primaryContainer : Colors.transparent,
+        color: selected != false ? colors.primaryContainer : Colors.transparent,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
@@ -522,6 +572,7 @@ class _RecentRow extends StatelessWidget {
                       dimension: 48,
                       child: Checkbox(
                         value: selected,
+                        tristate: true,
                         onChanged: onTap == null ? null : (_) => onTap!(),
                       ),
                     )
@@ -536,13 +587,27 @@ class _RecentRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: missed ? colors.error : colors.onSurface,
+                        LayoutBuilder(
+                          builder: (context, space) => Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: titleStyle,
+                              ),
+                              if (count > 1)
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: space.maxWidth,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(' ($count)', style: titleStyle),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -570,17 +635,12 @@ class _RecentRow extends StatelessWidget {
                             ),
                           ],
                         ),
+                        if (stackTime) ...[const SizedBox(height: 2), time],
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    // The group header already names the day.
-                    _clock(record.at),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
+                  if (!stackTime) time,
                   if (!selecting)
                     IconButton(
                       tooltip: 'Details for $title',

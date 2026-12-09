@@ -62,6 +62,35 @@ class IncomingPushReceiverTest {
     }
 
     @Test
+    fun notificationOpenCannotOverwriteAnExplicitAnswer() {
+        receiver.onMessageReceived(message())
+        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        val answer = notification.actions.first { it.title.toString().contains("Answer", ignoreCase = true) }
+        assertTrue(app.calls.intent(shadowOf(answer.actionIntent).savedIntent))
+        assertTrue(app.calls.intent(shadowOf(notification.contentIntent).savedIntent))
+        assertEquals("answer", app.calls.takeAction()?.get("action"))
+        assertNull(app.calls.takeAction())
+        assertNull(app.audio)
+    }
+
+    @Test
+    fun explicitEndWinsAndForgedAnswerCannotEnterTheMailbox() {
+        receiver.onMessageReceived(message())
+        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        val answer = notification.actions.first { it.title.toString().contains("Answer", ignoreCase = true) }
+        val end = notification.actions.first { !it.title.toString().contains("Answer", ignoreCase = true) }
+        val forged = android.content.Intent(shadowOf(answer.actionIntent).savedIntent)
+            .putExtra("action_nonce", "not-the-private-notification-nonce")
+        assertFalse(app.calls.intent(forged))
+        assertNull(app.calls.takeAction())
+        assertTrue(app.calls.intent(shadowOf(answer.actionIntent).savedIntent))
+        assertTrue(app.calls.intent(shadowOf(end.actionIntent).savedIntent))
+        assertTrue(app.calls.intent(shadowOf(notification.contentIntent).savedIntent))
+        assertEquals("end", app.calls.takeAction()?.get("action"))
+        assertNull(app.audio)
+    }
+
+    @Test
     fun disabledNotificationsAreReportedWithoutAnUnseenCall() {
         shadowOf(notifications).setNotificationsEnabled(false)
         receiver.onMessageReceived(message())

@@ -24,8 +24,8 @@ Python standard library. No third-party recordings or audio service is used.
 - Ended: a short descending C/E-family cue. Network, permission, setup or security
   failure uses a separate low failure cue when the call actually terminates.
 
-Call cues follow call volume and Telecom routing. They never enter the media
-transport or require microphone permission. Telecom retains audio-focus ownership
+Call cues follow call volume and Telecom routing. Clips are played locally rather
+than mixed into outgoing media, and require no microphone permission. Telecom retains audio-focus ownership
 during live voice. Otherwise a transient focus request is required; denied or lost
 focus stops playback. Pending player callbacks and deadline callbacks are bound
 to the current playback generation. Dismissal, logout and engine restart release

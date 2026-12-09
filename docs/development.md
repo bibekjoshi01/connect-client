@@ -34,6 +34,8 @@ long-press its number to paste a CIDN. The numeric keypad fits the viewport with
 scrolling and places its controls beside the keys in landscape. Recents lists calls
 made and received on this phone
 (`app/lib/recents`: encrypted, origin/account scoped, at most 200, never uploaded).
+Consecutive calls to the same CIDN share a row with a count. Another
+caller starts a separate group, including when search or filters hide that caller.
 Tapping a recent call asks for confirmation before dialing. Long-pressing an entry
 starts multiple selection; confirmed deletion saves the remaining history before
 updating the list and is serialized with newly finished calls.
@@ -202,10 +204,22 @@ platform TLS 1.3, or TLS 1.2 with ECDHE-ECDSA/AES-GCM on older Android versions,
 with a fresh SSLContext per media connection. A protected application binding
 checks origin, call UUID, reversed CIDNs and codec before starting capture.
 Remember peer SPKI fingerprints locally only after that binding succeeds. First
-use is TOFU until users compare fingerprints through another trusted channel.
+use is TOFU until users independently compare the call emojis. Android 12+ TLS 1.3
+connections expose RFC 9266's `tls-exporter` binding through the public platform
+API. The first 12 bytes are displayed with a fixed 256-symbol alphabet: 12
+numbered emojis (96 comparison bits), with readable labels. This is a display
+encoding of standard channel-binding data, not a new key exchange or media key.
+Both endpoints compute the code locally; it is never sent by signaling, stored,
+or logged. Fresh TLS connections, including reconnects, have fresh codes. Stale
+dialogs cannot verify a replacement connection; native verification checks the
+live call, peer and code again before persisting the verified device pin.
+Older Android/TLS 1.2 connections remain encrypted but cannot be marked compared
+using this feature. No static-ID or random-emoji substitute is used.
 Known key changes stop the call; trusting a replacement is explicit and never
-redials. Privacy & Device exposes the local fingerprint even when a changed-key
-call cannot connect. Backup/transfer exclusions also protect local key pins.
+redials. Privacy & Device shows separate stable device emojis (96 bits of the
+public-key fingerprint) for comparing a blocked replacement through an independent
+trusted channel. They are clearly distinguished from dynamic call emojis. Raw
+fingerprints stay internal. Backup/transfer exclusions also protect local key pins.
 Reinstallation/new phones create new keys; no server key escrow exists.
 
 `native/include/connect/rtc/opus_audio.hpp` now supplies 48 kHz mono Opus, 960
@@ -265,6 +279,15 @@ cannot adopt an older pending call. Token registration is idempotent, bounded,
 generation-bound and cancelled on logout/disposal. Late end hints only cancel
 unverified notifications, never a verified call. Notification nonces are not
 account credentials. OS Force stop and manufacturer battery rules remain limits.
+
+Notification Answer is retained across Activity resume and signaling reconnect
+until a matching call snapshot arrives on the current authenticated connection.
+An old locally disconnected snapshot, or the socket's Ready event alone, cannot
+consume that consent. Native and Dart action handoffs prioritize End/failure over
+Answer and Answer over content/full-screen Open, so opening the UI cannot erase
+an Answer tap. Microphone permission and authoritative server acceptance remain
+required. A genuine newer terminal snapshot cancels the pending action; changing
+accounts or revoking the session also discards it. No call mutation is retried.
 
 The release build reads ignored `app/android/app/google-services.json` and
 `app/android/key.properties`; it refuses missing deployment configuration. The

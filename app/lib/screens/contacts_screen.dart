@@ -294,6 +294,9 @@ class _ContactEditorState extends State<ContactEditor> {
             IconButton(
               key: const ValueKey('delete-contact'),
               tooltip: 'Delete Contact',
+              color: Theme.of(context).colorScheme.error,
+              disabledColor: Theme.of(context).colorScheme.error
+                  .withValues(alpha: .38),
               onPressed: _busy ? null : _delete,
               icon: const Icon(Icons.delete_outline_rounded),
             ),

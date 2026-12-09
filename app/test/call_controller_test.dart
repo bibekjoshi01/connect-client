@@ -331,6 +331,20 @@ void main() {
       sockets.last.event(const SignalEvent(type: 'ready'));
       expect(calls.status, SignalingStatus.ready);
       expect(calls.call!.ended, isTrue);
+      sockets.last.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.ended,
+            version: 2,
+            reason: 'cancelled',
+          ),
+        ),
+      );
+      expect(calls.status, SignalingStatus.ready);
+      expect(calls.call!.reason, 'cancelled');
+      expect(sockets.last.commands, isEmpty);
     },
   );
 

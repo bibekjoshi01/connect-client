@@ -93,8 +93,15 @@ class CallPlatform extends ChangeNotifier {
             'open',
             'platform_error',
           }.contains(value['action'])) {
-        _pendingUntil = DateTime.now().add(const Duration(seconds: 35));
-        _pending = value;
+        final previous = _pending;
+        // The full-screen/content "open" intent can follow an explicit Answer.
+        // Preserve consent until fresh signaling can act on it; End still wins.
+        if (previous?['call_id'] != value['call_id'] ||
+            _actionPriority(value['action']) >=
+                _actionPriority(previous?['action'])) {
+          _pendingUntil = DateTime.now().add(const Duration(seconds: 35));
+          _pending = value;
+        }
         processAction();
       }
     } catch (_) {
@@ -102,16 +109,26 @@ class CallPlatform extends ChangeNotifier {
     }
   }
 
+  int _actionPriority(Object? action) => switch (action) {
+    'end' || 'platform_error' => 3,
+    'answer' => 2,
+    _ => 1,
+  };
+
   void processAction() {
     if (_disposed) return;
     if (_pendingUntil?.isBefore(DateTime.now()) == true) _pending = null;
     final call = _calls?.call, action = _pending;
     if (call == null || action == null || action['call_id'] != call.id) return;
+    if (action['action'] == 'answer' && !_calls!.hasCurrentCallSnapshot) return;
     if (call.ended) {
       _pending = null;
       return;
     }
-    if (action['action'] == 'answer' && (!_foreground || _calls!.busy)) return;
+    if (action['action'] == 'answer' &&
+        (!_foreground || _calls!.busy || _voice!.permissionPending)) {
+      return;
+    }
     _pending = null;
     switch (action['action']) {
       case 'answer':
@@ -187,7 +204,9 @@ class CallPlatform extends ChangeNotifier {
       );
       return;
     }
-    if (call.phase == CallPhase.inviting && _soundPhase != CallPhase.inviting) {
+    if ((call.phase == CallPhase.inviting &&
+            _soundPhase != CallPhase.inviting) ||
+        (call.id == null && _pendingSoundKey == null)) {
       _pendingSoundKey = 'pending-${++_soundSerial}';
     }
     _soundPhase = call.phase;
@@ -269,6 +288,7 @@ class CallPlatform extends ChangeNotifier {
     _session = current;
     _api = api;
     if (current?.token != _token) {
+      if (_token != null) _pending = null;
       _clearSounds();
       _token = current?.token;
       _invalidateRegistration();

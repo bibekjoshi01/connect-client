@@ -29,6 +29,92 @@ class PushApi extends FakeAuthApi {
 
 void main() {
   const channel = MethodChannel('connect/call_system');
+  testWidgets('background Answer waits for the restored authenticated invite', (
+    tester,
+  ) async {
+    final sockets = <FakeSignalConnection>[];
+    final calls = CallController(
+      connect: (_) async {
+        final socket = FakeSignalConnection();
+        sockets.add(socket);
+        return socket;
+      },
+    );
+    final audio = FakeAudioDevice();
+    final voice = fixtureVoice(calls, () => testSession(), audio: audio);
+    Map<String, dynamic>? queued;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'action') {
+        final action = queued;
+        queued = null;
+        return action;
+      }
+      return null;
+    });
+    final platform = CallPlatform(channel: channel, enabled: true)
+      ..bind(calls, voice);
+    calls.addListener(platform.update);
+    voice.addListener(platform.update);
+    addTearDown(() {
+      calls.removeListener(platform.update);
+      voice.removeListener(platform.update);
+      platform.dispose();
+      voice.dispose();
+      calls.dispose();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+    });
+    calls.setSession(testSession());
+    await tester.pump();
+    sockets.first.event(const SignalEvent(type: 'ready'));
+    sockets.first.event(
+      SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+    );
+    platform.setForeground(false);
+    calls.setForeground(false);
+    await tester.pump();
+    expect(calls.call!.ended, isTrue);
+    queued = {'call_id': signalCallId, 'action': 'answer'};
+    // Native foreground/Answer arrives before the reconnect's call snapshot.
+    platform.setForeground(true);
+    await tester.pump();
+    queued = {'call_id': signalCallId, 'action': 'open'};
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('actionAvailable'),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+    calls.setForeground(true);
+    await tester.pump();
+    final restored = sockets.last;
+    restored.event(const SignalEvent(type: 'ready'));
+    await tester.pump();
+    expect(restored.commands, isEmpty);
+    expect(audio.starts, 0);
+    restored.event(
+      SignalEvent(type: 'call', call: callSnapshot(incoming: true, version: 2)),
+    );
+    await tester.pump();
+    expect(restored.commands.map((c) => c['type']), ['accept']);
+    platform.update();
+    await tester.pump();
+    expect(restored.commands, hasLength(1));
+    expect(audio.starts, 0); // Server acceptance is still required.
+    restored.event(
+      SignalEvent(
+        type: 'ack',
+        requestId: restored.commands.single['request_id'],
+        callId: signalCallId,
+      ),
+    );
+  });
   test('call duration formatting preserves long calls', () {
     expect(formatCallDuration(Duration.zero), '00:00');
     expect(formatCallDuration(const Duration(seconds: 65)), '01:05');

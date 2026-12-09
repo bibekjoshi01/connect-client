@@ -93,8 +93,9 @@ internal class EndpointTls(
     private val binding: CallBinding,
     private val trust: PeerTrust,
     private val wire: (ByteArray) -> Unit,
-    private val authenticated: (String, Boolean) -> Unit,
+    private val authenticated: (String, Boolean, String?) -> Unit,
     private val audio: (ByteArray) -> Boolean,
+    private val comparison: (SSLEngine) -> String? = { null },
 ) {
     private val network = ByteBuffer.allocate(65536)
     private val output = ByteBuffer.allocate(32768)
@@ -213,9 +214,11 @@ internal class EndpointTls(
             if (!bound) {
                 check(handshake && helloSent && kind == 0 && payload.contentEquals(binding.hello(true)))
                 val fingerprint = keyFingerprint(engine.session.peerCertificates[0] as X509Certificate)
+                val code = comparison(engine)
+                check(code == null || Regex("[0-9a-f]{24}").matches(code))
                 trust.remember(fingerprint) // Persistence failures must stop before microphone capture.
                 bound = true
-                authenticated(fingerprint, trust.verified(fingerprint))
+                authenticated(fingerprint, trust.verified(fingerprint), code)
             } else {
                 check(kind == 1 && payload.size == OPUS_PACKET_BYTES)
                 acceptedAudio = audio(payload) || acceptedAudio

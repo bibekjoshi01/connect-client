@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import '../calling/call_controller.dart';
 import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
+import '../calling/verification_emojis.dart';
 import '../contacts/contacts.dart';
 import '../ui/app_theme.dart';
 import '../ui/cidn_format.dart';
 import '../ui/components.dart';
+import '../ui/verification_emojis.dart';
 
 class CallScreen extends StatelessWidget {
   const CallScreen({
@@ -25,15 +27,17 @@ class CallScreen extends StatelessWidget {
     final identity = voice.security;
     if (identity == null) return;
     var compared = false;
-    String fingerprint(String value) =>
-        [for (var i = 0; i < value.length; i += 8) value.substring(i, i + 8)]
-            .join(' ');
+    final code = identity.changed
+        ? deviceComparison(identity.peer)
+        : identity.comparison;
+    final canCompare =
+        identity.changed || code != null && voice.status == VoiceStatus.active;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: Text(
-            identity.changed ? 'Security Key Changed' : 'Verify Encryption',
+            identity.changed ? 'Device Key Changed' : 'Compare Call Emojis',
           ),
           content: SingleChildScrollView(
             child: Column(
@@ -42,26 +46,29 @@ class CallScreen extends StatelessWidget {
               children: [
                 Text(
                   identity.changed
-                      ? 'This person may have changed phones or reinstalled Connect. The call was stopped. Compare their new fingerprint through another trusted channel before trusting it.'
-                      : 'Compare your fingerprint with the one shown for you on the other person’s phone, through another trusted channel. Encryption alone does not verify who is speaking.',
+                      ? 'The call was stopped because this device changed. Through another trusted channel, compare all 12 emojis below with their Device Emojis in Settings → Privacy & Device. Only trust the new device if every emoji matches.'
+                      : code == null
+                      ? 'Emoji comparison is unavailable on this connection. It requires Android 12 or later and TLS 1.3. Your audio is still end-to-end encrypted; this call cannot be marked as compared.'
+                      : 'Both phones should show the same 12 emojis. Compare every emoji in numbered order through another trusted channel. Do not rely only on the voice in this call. If any differ, end the call.',
                 ),
-                const SizedBox(height: 20),
-                const Text('Your Fingerprint'),
-                const SizedBox(height: 8),
-                SelectableText(fingerprint(identity.local)),
-                const SizedBox(height: 20),
-                Text(
-                  identity.changed
-                      ? 'Their New Fingerprint'
-                      : 'Their Fingerprint',
-                ),
-                const SizedBox(height: 8),
-                SelectableText(fingerprint(identity.peer)),
-                if (!identity.verified)
+                if (code != null) ...[
+                  const SizedBox(height: 20),
+                  if (identity.changed) const Text('Their New Device Emojis'),
+                  VerificationEmojis(
+                    key: const ValueKey('security-emojis'),
+                    code: code,
+                  ),
+                  const SizedBox(height: 16),
+                  if (!identity.changed)
+                    const Text(
+                      'These emojis change with each secure connection, including reconnection.',
+                    ),
+                ],
+                if (canCompare && !identity.compared)
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
-                      'I compared the fingerprints through another trusted channel.',
+                      'I compared all 12 in order through another trusted channel, and they match.',
                     ),
                     value: compared,
                     onChanged: (value) =>
@@ -75,11 +82,12 @@ class CallScreen extends StatelessWidget {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('Close'),
             ),
-            if (!identity.verified)
+            if (canCompare && !identity.compared)
               FilledButton(
+                key: const ValueKey('confirm-emoji-match'),
                 onPressed: compared ? () => Navigator.pop(context, true) : null,
                 child: Text(
-                  identity.changed ? 'Trust New Key' : 'Mark Verified',
+                  identity.changed ? 'Trust New Device' : 'Emojis Match',
                 ),
               ),
           ],
@@ -93,8 +101,8 @@ class CallScreen extends StatelessWidget {
           showFeedback(
             context,
             identity.changed
-                ? 'Key verified. You can call this person again.'
-                : 'Fingerprint verified.',
+                ? 'Device verified. You can call this person again.'
+                : 'Call emojis compared. Device verified.',
           );
         }
       } catch (_) {
@@ -189,9 +197,7 @@ class CallScreen extends StatelessWidget {
                             label: Text(
                               voice.security!.changed
                                   ? 'Review Security Change'
-                                  : voice.security!.verified
-                                  ? 'Encryption Details'
-                                  : 'Verify Encryption',
+                                  : 'Compare Call Emojis',
                             ),
                           ),
                         const SizedBox(height: 22),

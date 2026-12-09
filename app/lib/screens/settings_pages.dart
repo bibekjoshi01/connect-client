@@ -5,6 +5,8 @@ import '../ui/components.dart';
 import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
 import '../auth/auth_controller.dart';
+import '../calling/verification_emojis.dart';
+import '../ui/verification_emojis.dart';
 
 class MyCallIdScreen extends StatelessWidget {
   const MyCallIdScreen({super.key, required this.username, required this.cidn});
@@ -297,13 +299,13 @@ class HelpScreen extends StatelessWidget {
           ])
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              leading: const SizedBox(width: 24),
-              title: Text(item.$1, textAlign: TextAlign.center),
-              expandedAlignment: Alignment.center,
+              title: Text(item.$1, textAlign: TextAlign.left),
+              expandedAlignment: Alignment.centerLeft,
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 20),
-                  child: SupportingText(item.$2, center: true),
+                  child: SupportingText(item.$2),
                 ),
               ],
             ),
@@ -315,7 +317,7 @@ class HelpScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const SupportingText(
-            'Your calls are end-to-end encrypted. Compare fingerprints in the call screen to verify the other person’s device.',
+            'Your calls are end-to-end encrypted. Compare the emojis on both call screens to verify your connection.',
             center: true,
           ),
         ],
@@ -356,22 +358,17 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Your Security Fingerprint'),
+          title: const Text('Your Device Emojis'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Share this fingerprint through another trusted channel. The other person should compare it with the fingerprint shown for you in their call screen.',
+                  'Use these stable device emojis only when someone needs to review your changed device. Compare all 12 through another trusted channel. During a call, use Compare Call Emojis on both phones instead; those emojis are different and change with each secure connection.',
                 ),
                 const SizedBox(height: 20),
-                SelectableText(
-                  [
-                    for (var i = 0; i < value.length; i += 8)
-                      value.substring(i, i + 8),
-                  ].join(' '),
-                ),
+                VerificationEmojis(code: deviceComparison(value)),
                 const SizedBox(height: 20),
                 const Text(
                   'Changing phones or reinstalling Connect creates a new device key. Your private key is never shared.',
@@ -391,7 +388,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
       if (context.mounted) {
         showFeedback(
           context,
-          'Could not load your security fingerprint. Please try again.',
+          'Could not load your device emojis. Please try again.',
         );
       }
     } finally {
@@ -413,16 +410,14 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
                 const Text('End-to-End Encryption'),
                 const SizedBox(height: 12),
                 const SupportingText(
-                  'Only the phones in your call can decrypt its audio. Compare security fingerprints through another trusted channel to verify the other device. Connect does not record your calls.',
+                  'Only the phones in your call can decrypt its audio. Compare the call emojis on both phones to verify your connection. Connect does not record your calls.',
                 ),
                 const SizedBox(height: 12),
                 TextButton.icon(
                   key: const ValueKey('show-security-fingerprint'),
                   onPressed: _loading ? null : () => _fingerprint(context),
                   icon: const Icon(Icons.key_outlined),
-                  label: Text(
-                    _loading ? 'Loading…' : 'Your Security Fingerprint',
-                  ),
+                  label: Text(_loading ? 'Loading…' : 'Your Device Emojis'),
                 ),
               ],
             ),

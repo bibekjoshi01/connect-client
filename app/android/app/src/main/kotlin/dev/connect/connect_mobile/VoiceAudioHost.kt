@@ -246,10 +246,10 @@ class VoiceAudioHost(
                                     MediaIdentity(context, origin, account, peer),
                                     CallBinding(id, local, peer, origin),
                                     incoming,
-                                    { fingerprint, own, verified ->
+                                    { fingerprint, own, verified, comparison ->
                                         main.post {
                                             if (epoch.get() == generation && session?.id == id)
-                                                emit(id, "security", mapOf("peer" to fingerprint, "local" to own, "verified" to verified))
+                                                emit(id, "security", mapOf("peer" to fingerprint, "local" to own, "verified" to verified, "comparison" to comparison))
                                         }
                                     },
                                     { packet -> emitPacket(id, packet) },
@@ -311,9 +311,15 @@ class VoiceAudioHost(
             }
             "verifyPeer" -> {
                 try {
+                    val replace = call.argument<Boolean>("replace") == true
+                    if (!replace) {
+                        val current = session
+                        check(current != null && current.id == id && current.matchesComparison(
+                            call.argument<String>("fingerprint"), call.argument<String>("comparison")))
+                    }
                     MediaIdentity(context, call.argument<String>("origin")!!,
                         call.argument<String>("account_id")!!, call.argument<String>("peer_cidn")!!)
-                        .verify(call.argument<String>("fingerprint")!!, call.argument<Boolean>("replace") == true)
+                        .verify(call.argument<String>("fingerprint")!!, replace)
                     result.success(true)
                 } catch (_: Exception) { result.error("security", "Unable to save peer identity", null) }
             }
@@ -518,7 +524,7 @@ private class VoiceSession(
     identity: MediaIdentity,
     binding: CallBinding,
     incoming: Boolean,
-    private val authenticated: (String, String, Boolean) -> Unit,
+    private val authenticated: (String, String, Boolean, String?) -> Unit,
     private val captured: (ByteArray) -> Unit,
     private val interrupted: () -> Unit,
 ) {
@@ -533,13 +539,18 @@ private class VoiceSession(
     @Volatile private var running = false
     @Volatile private var audioStarted = false
     val fingerprint = identity.fingerprint
+    @Volatile private var peerFingerprint: String? = null
+    @Volatile private var comparisonCode: String? = null
     private val secure = EndpointTls(endpointEngine(identity.keys, identity, incoming), binding, identity,
         { packet -> check(queue.offer(packet)); postPump() },
-        { peer, verified ->
-            authenticated(peer, fingerprint, verified)
+        { peer, verified, comparison ->
+            peerFingerprint = peer
+            comparisonCode = comparison
+            authenticated(peer, fingerprint, verified, comparison)
             startAudio()
         },
-        { packet -> running && audioStarted && NativeVoice.receive(handle, packet) })
+        { packet -> running && audioStarted && NativeVoice.receive(handle, packet) },
+        ::callComparison)
     @Volatile private var localMuted = false
     @Volatile private var osMuted = false
 
@@ -556,6 +567,9 @@ private class VoiceSession(
     }
 
     fun start() { running = true }
+
+    fun matchesComparison(peer: String?, code: String?): Boolean =
+        running && code != null && code == comparisonCode && peer == peerFingerprint
 
     @Synchronized fun beginSecure() { check(running); secure.begin() }
 
