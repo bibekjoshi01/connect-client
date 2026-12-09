@@ -200,6 +200,34 @@ class RecentsController extends ChangeNotifier {
     }
   });
 
+  /// Removes only the selected instances, after the saved history is updated.
+  /// Shares the call-ending queue so a new call cannot be lost during deletion.
+  Future<void> remove(Iterable<CallRecord> records) {
+    final selected = records.toSet();
+    final deletion = _queue.then<void>((_) async {
+      if (_disposed) return;
+      if (loading || error != null) {
+        throw const RecentsFailure('Recent calls are unavailable. Try again.');
+      }
+      final next = List<CallRecord>.unmodifiable(
+        _records.where((record) => !selected.contains(record)),
+      );
+      if (next.length == _records.length) return;
+      try {
+        await _store.write(next);
+      } catch (_) {
+        throw const RecentsFailure('Could not delete recent calls. Try again.');
+      }
+      if (!_disposed) {
+        _records = next;
+        notifyListeners();
+      }
+    });
+    // Report deletion failures to the caller without blocking later call history.
+    _queue = deletion.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return deletion;
+  }
+
   @override
   void dispose() {
     _disposed = true;

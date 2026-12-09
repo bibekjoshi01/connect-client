@@ -60,6 +60,7 @@ make run          # Launch the Android app
 make apk          # Build the debug APK
 make app-check    # Dart formatting, analyzer and widget tests
 make android-check # Android unit tests and app lint
+make privacy-device-test # Isolated QA Keystore/TLS/Opus test; no account or microphone
 make device-qa    # Live Android QA in a separate Connect QA install
 make native-test  # Build and run portable C++ tests
 make check        # Check and test both components
@@ -172,3 +173,19 @@ version on both phones; foreground call control alone does not prove background 
 For background tests, open Connect once, press Home or swipe it from recents, then
 lock the phone. **Settings → Force stop** deliberately disables Android delivery
 until you open the app again; it is not a supported background-call test.
+
+## Private calling v2
+
+Version 0.2 uses endpoint TLS through an opaque relay and 48 kHz mono Opus.
+Media decryption keys stay on the phones. Compare security fingerprints through
+another trusted channel to verify peer identity; first contact otherwise uses
+trust on first use. A known key change stops the call. Your local fingerprint is
+available in Settings → Privacy & Device, including after reinstall/device changes.
+
+This upgrade requires the coordinated Connect server media-v2 implementation and
+migration 3, then both phones. Old media is rejected rather than downgraded.
+Do not install a new normal-app APK against the old production calling server.
+Build/host tests do not establish deployment or two-phone acoustic acceptance.
+Read [development notes](docs/development.md) and the canonical server media-v2
+contract for the trust model, remaining metadata and verification requirements.
+AI voice detection will be integrated separately on the receiving device later.

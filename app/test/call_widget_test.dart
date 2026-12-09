@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
@@ -13,6 +15,25 @@ import 'auth_fakes.dart';
 import 'call_fakes.dart';
 import 'voice_fakes.dart';
 import 'contact_fakes.dart';
+
+class PendingAudioDevice extends FakeAudioDevice {
+  Completer<void>? reply;
+  int muteRequests = 0, speakerRequests = 0;
+
+  @override
+  Future<bool> mute(String callId, bool value) async {
+    muteRequests++;
+    await reply?.future;
+    return super.mute(callId, value);
+  }
+
+  @override
+  Future<bool> speaker(String callId, bool value) async {
+    speakerRequests++;
+    await reply?.future;
+    return super.speaker(callId, value);
+  }
+}
 
 void resumeApp(WidgetTester tester) {
   if (tester.binding.lifecycleState == AppLifecycleState.paused) {
@@ -189,10 +210,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Connecting audio…'), findsOneWidget);
-      expect(
-        find.text('Voice call · encrypted to the relay server'),
-        findsOneWidget,
-      );
+      expect(find.text('End-to-end encrypted'), findsOneWidget);
       expect(find.byKey(const ValueKey('mute-control')), findsNothing);
       await tap(tester, 'end-call');
       expect(socket.commands.last['type'], 'hangup');
@@ -382,7 +400,7 @@ void main() {
   testWidgets('connected mute and speaker buttons await native confirmation', (
     tester,
   ) async {
-    final audio = FakeAudioDevice(), media = FakeMediaConnection();
+    final audio = PendingAudioDevice(), media = FakeMediaConnection();
     final (_, socket, _, _) = await boot(tester, audio: audio, media: media);
     socket.event(SignalEvent(type: 'call', call: callSnapshot(incoming: true)));
     await tester.pumpAndSettle();
@@ -418,12 +436,44 @@ void main() {
     media.source.add(MediaEvent.packet(voicePacket(0)));
     await tester.pumpAndSettle();
     expect(find.textContaining('Connected ·'), findsOneWidget);
-    await tap(tester, 'mute-control');
+    final mute = find.byKey(const ValueKey('mute-control'));
+    final speaker = find.byKey(const ValueKey('speaker-control'));
+    Color? background(Finder button) => tester
+        .widget<Material>(
+          find.descendant(of: button, matching: find.byType(Material)).first,
+        )
+        .color;
+    final muteBackground = background(mute);
+    final speakerBackground = background(speaker);
+    audio.reply = Completer<void>();
+    await tester.tap(mute);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(audio.muted, isFalse);
+    expect(tester.widget<IconButton>(mute).onPressed, isNull);
+    expect(tester.widget<IconButton>(speaker).onPressed, isNull);
+    expect(background(mute), muteBackground);
+    expect(background(speaker), speakerBackground);
+    await tester.tap(mute);
+    expect(audio.muteRequests, 1);
+    audio.reply!.complete();
+    await tester.pumpAndSettle();
     expect(audio.muted, isTrue);
-    expect(find.text('Unmute'), findsOneWidget);
-    await tap(tester, 'speaker-control');
+    expect(find.byTooltip('Unmute'), findsOneWidget);
+    expect(find.text('Mute'), findsOneWidget);
+    final selectedMuteBackground = background(mute);
+    audio.reply = Completer<void>();
+    await tester.tap(speaker);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(audio.speakerOn, isFalse);
+    expect(background(mute), selectedMuteBackground);
+    expect(background(speaker), speakerBackground);
+    await tester.tap(speaker);
+    expect(audio.speakerRequests, 1);
+    audio.reply!.complete();
+    await tester.pumpAndSettle();
     expect(audio.speakerOn, isTrue);
-    expect(find.text('Speaker on'), findsOneWidget);
+    expect(find.byTooltip('Turn speaker off'), findsOneWidget);
+    expect(find.text('Speaker'), findsOneWidget);
     await tap(tester, 'end-call');
     expect(socket.commands.last['type'], 'hangup');
     socket.event(
@@ -441,6 +491,7 @@ void main() {
     expect(audio.current, isNull);
   });
   for (final layout in [
+    (const Size(360, 640), 1.0),
     (const Size(320, 568), 3.0),
     (const Size(740, 360), 1.0),
   ]) {
@@ -453,15 +504,32 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final (_, socket, _, _) = await boot(tester);
+      final audio = FakeAudioDevice(), media = FakeMediaConnection();
+      final (_, socket, _, _) = await boot(tester, audio: audio, media: media);
       socket.event(
         SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.byKey(const ValueKey('accept-call')));
-      expect(tester.takeException(), isNull);
-      await tap(tester, 'accept-call');
+      expect(
+        find.descendant(
+          of: find.byType(CallScreen),
+          matching: find.byType(Scrollable),
+        ),
+        findsNothing,
+      );
+      final peer = find.byKey(const ValueKey('call-peer'));
+      final position = tester.getCenter(peer);
+      await tester.drag(peer, const Offset(0, -80));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(peer), position);
+      expect(socket.commands, isEmpty);
+      await tester.drag(
+        find.byKey(const ValueKey('accept-call')),
+        const Offset(0, -140),
+      );
+      await tester.pumpAndSettle();
+      expect(socket.commands.single['type'], 'accept');
       socket.event(
         SignalEvent(
           type: 'call',
@@ -476,11 +544,36 @@ void main() {
       expect(tester.takeException(), isNull);
       socket.event(
         SignalEvent(
+          type: 'ack',
+          requestId: socket.commands.last['request_id'],
+          callId: signalCallId,
+        ),
+      );
+      socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.connected,
+            version: 3,
+          ),
+        ),
+      );
+      media.source.add(MediaEvent.packet(voicePacket(0)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Connected ·'), findsOneWidget);
+      await tap(tester, 'mute-control');
+      await tap(tester, 'speaker-control');
+      expect(audio.muted, isTrue);
+      expect(audio.speakerOn, isTrue);
+      expect(tester.takeException(), isNull);
+      socket.event(
+        SignalEvent(
           type: 'call',
           call: callSnapshot(
             incoming: true,
             phase: CallPhase.ended,
-            version: 3,
+            version: 4,
             reason: 'setup_timeout',
           ),
         ),

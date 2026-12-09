@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_models.dart';
 import '../contacts/contacts.dart';
+import '../calling/ui_sounds.dart';
 import '../ui/cidn_format.dart';
 import '../ui/components.dart';
 
@@ -31,6 +34,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
 
   void _append(String character) {
     if (_callId.length == 10) return;
+    unawaited(UiSounds.digit(character));
     setState(() {
       _callId += character;
       _error = null;
@@ -371,6 +375,7 @@ class _DialKey extends StatelessWidget {
     return TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
+        enableFeedback: false,
         foregroundColor: colors.onSurface,
         backgroundColor: colors.brightness == Brightness.light
             ? colors.surfaceContainerHighest

@@ -28,6 +28,58 @@ class RecentsScreen extends StatefulWidget {
 class _RecentsScreenState extends State<RecentsScreen> {
   final _search = TextEditingController();
   _Filter _filter = _Filter.all;
+  bool _confirmingCall = false;
+  final _selected = <CallRecord>{};
+  bool _deleting = false;
+  bool _confirmingDelete = false;
+
+  Set<CallRecord> get _selection =>
+      _selected.where(widget.recents.records.contains).toSet();
+
+  void _toggleSelection(CallRecord record) {
+    if (_deleting || widget.recents.loading || widget.recents.error != null) {
+      return;
+    }
+    setState(() {
+      _selected.removeWhere(
+        (record) => !widget.recents.records.contains(record),
+      );
+      if (!_selected.remove(record)) _selected.add(record);
+    });
+  }
+
+  void _clearSelection() => setState(_selected.clear);
+
+  Future<void> _deleteSelected() async {
+    final selected = _selection;
+    if (_deleting || _confirmingDelete || selected.isEmpty) return;
+    final recents = widget.recents;
+    _confirmingDelete = true;
+    try {
+      final confirmed = await confirmAction(
+        context,
+        title: selected.length == 1 ? 'Delete Call?' : 'Delete Calls?',
+        message:
+            'Delete ${selected.length} selected '
+            '${selected.length == 1 ? 'entry' : 'entries'} from this phone’s call history?',
+        action: 'Delete',
+      );
+      if (!mounted || !confirmed || !identical(widget.recents, recents)) return;
+      setState(() => _deleting = true);
+      await recents.remove(selected);
+      if (mounted && identical(widget.recents, recents)) {
+        _clearSelection();
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+    } on RecentsFailure catch (error) {
+      if (mounted && identical(widget.recents, recents)) {
+        showFeedback(context, error.message);
+      }
+    } finally {
+      _confirmingDelete = false;
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -40,6 +92,35 @@ class _RecentsScreenState extends State<RecentsScreen> {
       (record.username.isNotEmpty
           ? '@${record.username}'
           : formatCidn(record.cidn));
+
+  Future<void> _confirmCall(CallRecord record) async {
+    if (_confirmingCall || _deleting || _selection.isNotEmpty) return;
+    _confirmingCall = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Call ${_title(record)}?'),
+          content: Text(formatCidn(record.cidn)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              key: const ValueKey('confirm-recent-call'),
+              onPressed: () => Navigator.pop(context, true),
+              icon: const Icon(Icons.call_outlined),
+              label: const Text('Call'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) widget.onCall(record.cidn);
+    } finally {
+      _confirmingCall = false;
+    }
+  }
 
   void _info(CallRecord record) {
     final name = widget.contacts.nameFor(record.cidn);
@@ -85,6 +166,8 @@ class _RecentsScreenState extends State<RecentsScreen> {
     listenable: Listenable.merge([widget.recents, widget.contacts]),
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
+      final selected = _selection;
+      final selecting = selected.isNotEmpty;
       final query = _search.text.trim().toLowerCase();
       final digits = unformatCidn(query);
       final visible = widget.recents.records.where((record) {
@@ -106,11 +189,34 @@ class _RecentsScreenState extends State<RecentsScreen> {
             pinned: true,
             automaticallyImplyLeading: false,
             centerTitle: false,
-            titleSpacing: 20,
+            titleSpacing: selecting ? 0 : 20,
+            leading: selecting
+                ? IconButton(
+                    key: const ValueKey('cancel-recent-selection'),
+                    tooltip: 'Cancel selection',
+                    onPressed: _deleting ? null : _clearSelection,
+                    icon: const Icon(Icons.close_rounded),
+                  )
+                : null,
             title: Text(
-              'Recents',
+              selecting ? '${selected.length} selected' : 'Recents',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            actions: [
+              if (selecting)
+                IconButton(
+                  key: const ValueKey('delete-selected-recents'),
+                  tooltip: 'Delete selected calls',
+                  onPressed: _deleting ? null : _deleteSelected,
+                  icon: _deleting
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.delete_outline_rounded),
+                ),
+              if (selecting) const SizedBox(width: 8),
+            ],
           ),
           SliverToBoxAdapter(
             child: Material(
@@ -184,7 +290,14 @@ class _RecentsScreenState extends State<RecentsScreen> {
                               ),
                               record: record,
                               title: _title(record),
-                              onTap: () => widget.onCall(record.cidn),
+                              selecting: selecting,
+                              selected: selected.contains(record),
+                              onLongPress: () => _toggleSelection(record),
+                              onTap: _deleting
+                                  ? null
+                                  : selecting
+                                  ? () => _toggleSelection(record)
+                                  : () => _confirmCall(record),
                               onInfo: () => _info(record),
                             ),
                           ],
@@ -369,11 +482,16 @@ class _RecentRow extends StatelessWidget {
     required this.title,
     required this.onTap,
     required this.onInfo,
+    required this.onLongPress,
+    required this.selecting,
+    required this.selected,
   });
   final CallRecord record;
   final String title;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback onInfo;
+  final VoidCallback onLongPress;
+  final bool selecting, selected;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -386,73 +504,97 @@ class _RecentRow extends StatelessWidget {
         : record.incoming
         ? 'Declined'
         : 'Not answered';
-    return InkWell(
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 76),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
-          child: Row(
-            children: [
-              PersonAvatar(title, radius: 24, tint: avatarTint(record.cidn)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                        color: missed ? colors.error : colors.onSurface,
+    return Semantics(
+      selected: selecting ? selected : null,
+      child: Material(
+        color: selected ? colors.primaryContainer : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 76),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+              child: Row(
+                children: [
+                  if (selecting)
+                    SizedBox.square(
+                      dimension: 48,
+                      child: Checkbox(
+                        value: selected,
+                        onChanged: onTap == null ? null : (_) => onTap!(),
                       ),
+                    )
+                  else
+                    PersonAvatar(
+                      title,
+                      radius: 24,
+                      tint: avatarTint(record.cidn),
                     ),
-                    const SizedBox(height: 2),
-                    Row(
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          missed
-                              ? Icons.phone_missed_rounded
-                              : record.incoming
-                              ? Icons.south_west_rounded
-                              : Icons.north_east_rounded,
-                          size: 14,
-                          color: missed ? colors.error : colors.tertiary,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            detail,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w500,
+                            color: missed ? colors.error : colors.onSurface,
                           ),
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Icon(
+                              missed
+                                  ? Icons.phone_missed_rounded
+                                  : record.incoming
+                                  ? Icons.south_west_rounded
+                                  : Icons.north_east_rounded,
+                              size: 14,
+                              color: missed ? colors.error : colors.tertiary,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                detail,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    // The group header already names the day.
+                    _clock(record.at),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  if (!selecting)
+                    IconButton(
+                      tooltip: 'Details for $title',
+                      onPressed: onInfo,
+                      color: colors.primary,
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      icon: const Icon(Icons.info_outline_rounded, size: 22),
+                    ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Text(
-                // The group header already names the day.
-                _clock(record.at),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Details for $title',
-                onPressed: onInfo,
-                color: colors.primary,
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                icon: const Icon(Icons.info_outline_rounded, size: 22),
-              ),
-            ],
+            ),
           ),
         ),
       ),

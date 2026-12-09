@@ -33,13 +33,16 @@ Keypad opens by default and retains its input across tab changes;
 long-press its number to paste a CIDN. The numeric keypad fits the viewport without
 scrolling and places its controls beside the keys in landscape. Recents lists calls
 made and received on this phone
-(`app/lib/recents`: encrypted, origin/account scoped, at most 200, never uploaded). Settings
-contains account and preference actions; its CIDN card opens My CIDN with the real username
+(`app/lib/recents`: encrypted, origin/account scoped, at most 200, never uploaded).
+Tapping a recent call asks for confirmation before dialing. Long-pressing an entry
+starts multiple selection; confirmed deletion saves the remaining history before
+updating the list and is serialized with newly finished calls.
+Settings contains account and preference actions; its CIDN card opens My CIDN with the real username
 and CIDN. Contacts support add/edit/delete via a contact page, search by name/CIDN and calling. `app/lib/contacts` stores up to
 1,000 contacts securely, scoped to API origin and account ID, with no device-address-book
 permission or server sync. Failed reads block writes; failed writes preserve saved
 data. Local contact names are separate from server usernames; in-app call screens
-show both when available. Favorites, recents and blocking are not implemented.
+show both when available. Favorites and blocking are not implemented.
 Dialer input stays in memory and resets on restart/logout. Android owns notification
 settings. Call controls use the signaling server. CIDNs display as `123-456-7890`;
 input/copy/paste supports grouping, while API and storage values keep ten raw digits.
@@ -186,30 +189,49 @@ This checks protocol interoperability, not PostgreSQL auth, Nginx or acoustic ph
 
 ## Native voice
 
-Voice uses the server [media v1 contract](https://github.com/bibekjoshi01/connect-server/blob/c4b55ac/contracts/signaling/media-v1.md).
-Update the server and Nginx media WebSocket route before testing the current APK.
-It is a trusted WSS relay, not P2P or end-to-end encryption. TURN and Redis are not used. Incoming push adds backend migration 2 and Firebase settings; see the server deployment guide. TCP can increase latency on poor
-networks; do not describe this initial transport as loss-independent UDP media.
+Voice uses the coordinated server [endpoint-encrypted media v2 contract](../../connect-server/contracts/signaling/media-e2ee-v2.md).
+Deploy the server with migration 3 before upgrading both phones. The media
+subprotocol is `connect.media.e2ee.v2`; no v1 or plaintext downgrade is allowed.
+Accounts/signaling remain v1. The relay forwards a standard mutually authenticated
+endpoint TLS stream inside WSS. It never terminates that inner connection or
+receives its media secrets. This is relayed E2EE, not UDP or direct P2P; TCP
+head-of-line delay remains a measured future transport improvement.
 
-`native/include/connect/rtc/audio.hpp` separates codec, packet format, playout
-buffering and loss concealment. The current implementation is 8 kHz mono G.711
-mu-law, 20 ms frames, constrained RTP v2, sixteen jitter slots and a three-frame
-startup target. Missing frames repeat/decay briefly then become silence; late and
-duplicate packets are discarded and a stalled sequence is resynchronized. The
-codec was exhaustively compared against an independent G.711 reference. JNI uses
-registry-owned handles with shared lifetime, never raw pointers from Dart.
+Android Keystore owns origin/account-scoped P-256 signing keys. EndpointTls uses
+platform TLS 1.3, or TLS 1.2 with ECDHE-ECDSA/AES-GCM on older Android versions,
+with a fresh SSLContext per media connection. A protected application binding
+checks origin, call UUID, reversed CIDNs and codec before starting capture.
+Remember peer SPKI fingerprints locally only after that binding succeeds. First
+use is TOFU until users compare fingerprints through another trusted channel.
+Known key changes stop the call; trusting a replacement is explicit and never
+redials. Privacy & Device exposes the local fingerprint even when a changed-key
+call cannot connect. Backup/transfer exclusions also protect local key pins.
+Reinstallation/new phones create new keys; no server key escrow exists.
 
-Kotlin AudioRecord/AudioTrack provides device I/O and OS voice preprocessing. The
-native capture starts only after acceptance and microphone permission; PCM never
-crosses Flutter. RTP frames cross the platform channel into bounded media queues.
-Mute clears queued capture and encodes silence without changing the RTP clock.
-Telecom owns audio focus and communication endpoints (earpiece, speaker, wired/Bluetooth when available). An independent Android system-mute flag cannot clear the in-app mute. Focus loss that cannot be held ends the call. Call/session/service loss stops capture; Activity teardown alone does not. Stale start/stop operations cannot own a new
-call. No audio is recorded to files, logs or the database.
+`native/include/connect/rtc/opus_audio.hpp` now supplies 48 kHz mono Opus, 960
+samples/20 ms, fixed 32 kbit/s CBR without DTX, an 80-byte payload and constrained
+92-byte RTP packets. Full-band encoding preserves information above the old
+4 kHz cutoff. The sixteen-slot/three-frame jitter buffer and bounded Opus PLC
+remain native. G.711 remains a tested historical reference, not a runtime fallback.
+Opus 1.6.1 is fetched with the upstream SHA-256 pin; its BSD license is bundled in
+`app/assets/licenses`. PCM and plaintext Opus/RTP never cross Flutter. Kotlin owns
+AudioRecord/AudioTrack and endpoint TLS; Dart transports ciphertext plus public
+verification state. Never discard ciphertext from an ordered TLS stream; bounded
+queue overload closes the media path. Native mute changes future capture frames.
+
+The server keeps no audio, media keys, contacts, local call history or AI data.
+Push hints no longer carry caller names/CIDNs; authenticated signaling supplies
+those details after a generic incoming alert. Revocation deletes push addresses
+transactionally. Migration 3 stops generating unused session device UUIDs using a
+reversible constant default without deleting existing values. The server still
+sees account relationships, connection IPs, timing and traffic volume. TLS 1.2
+may reveal endpoint public certificates in its handshake. Do not claim anonymity,
+verified human speech or protection against compromised/recording endpoints.
 
 `VoiceController` bounds setup, send/receive queues and incoming-media silence.
 Media EOF stops capture immediately and waits at most 500 ms for an authoritative
 signaling end snapshot, since the two TCP streams can close in either order. An established call can then use a bounded eight-second recovery window. Fresh
-signaling must confirm the same reserved call, and fresh RTP must be native-accepted
+signaling must confirm the same reserved call, and fresh endpoint TLS plus RTP must be native-accepted
 before Connected returns. Audio resources stop during interruption; local consent,
 ID and mute/speaker choices are preserved only within this process/session. Three
 backoff attempts are allowed, with no invite/accept/hang-up retries. Timeout,
@@ -294,3 +316,17 @@ until user interaction reopens the app. Provider-accepted push counters are not 
 handset-delivery receipt. Test ordinary background/locked-screen operation separately.
 References: [FCM callback lifecycle](https://firebase.google.com/docs/cloud-messaging/android-message-priority),
 [Android stopped state](https://developer.android.com/about/versions/15/behavior-changes-all).
+
+## Privacy verification commands
+
+`make privacy-device-test` runs Android Keystore + mutual TLS + actual JNI/Opus
+round-trip tests in the isolated `.qa` package, without accounts, microphone,
+speakers or normal-app data. Test data uses random scopes and removes only its
+own keys/pins. Host TLS tests reject tampering/replay, changed keys and mismatched
+call bindings. Native tests cover fixed-size mute, timestamp wrap, loss recovery
+and high-frequency audio above the old narrowband cutoff. Go tests additionally
+run a real mutual TLS connection through both authenticated opaque relay sockets.
+Go/Dart orchestration interop uses synthetic audio adapters and does not replace
+Android TLS or physical acoustic tests. These are implementation checks, not an
+independent cryptographic review or two-phone background/acoustic acceptance.
+The AI detector is deferred; no audio-analysis upload was introduced.

@@ -54,6 +54,9 @@ class CallPlatform extends ChangeNotifier {
   void Function(bool)? onForeground;
   int _epoch = 0;
   bool _disposed = false, _foreground = true, _idleCleared = false;
+  String? _lastSoundUpdate, _pendingSoundKey;
+  CallPhase? _soundPhase;
+  int _soundSerial = 0;
   void bind(CallController calls, VoiceController voice) {
     _calls = calls;
     _voice = voice;
@@ -135,6 +138,7 @@ class CallPlatform extends ChangeNotifier {
   void update() {
     if (_disposed || !enabled) return;
     processAction();
+    _updateSounds();
     final call = _calls?.call;
     if (call?.id == null) {
       _endPresentation();
@@ -167,6 +171,59 @@ class CallPlatform extends ChangeNotifier {
         }),
       ),
     );
+  }
+
+  void _updateSounds() {
+    final call = _calls?.call;
+    if (call == null) {
+      _pendingSoundKey = null;
+      _soundPhase = null;
+      if (_lastSoundUpdate == null) return;
+      _lastSoundUpdate = null;
+      unawaited(
+        _quiet(
+          () => _channel.invokeMethod<void>('soundState', {'phase': 'idle'}),
+        ),
+      );
+      return;
+    }
+    if (call.phase == CallPhase.inviting && _soundPhase != CallPhase.inviting) {
+      _pendingSoundKey = 'pending-${++_soundSerial}';
+    }
+    _soundPhase = call.phase;
+    final key = call.id ?? _pendingSoundKey;
+    if (key == null) return;
+    final reconnecting =
+        _calls!.recovering || _voice?.status == VoiceStatus.reconnecting;
+    final active = _voice?.status == VoiceStatus.active;
+    final failed = _voice?.status == VoiceStatus.failed;
+    final ending = _calls!.ending;
+    final update =
+        '$key:${call.phase}:${call.incoming}:${call.alerted}:$active:$reconnecting:$failed:$ending:${call.reason}';
+    if (update == _lastSoundUpdate) return;
+    _lastSoundUpdate = update;
+    unawaited(
+      _quiet(
+        () => _channel.invokeMethod<void>('soundState', {
+          'key': key,
+          'phase': call.phase.name,
+          'incoming': call.incoming,
+          'alerted': call.alerted == true,
+          'audio_active': active,
+          'reconnecting': reconnecting,
+          'ending': ending,
+          'failed': failed,
+          'reason': call.reason,
+          'deadline_ms': call.deadline?.millisecondsSinceEpoch,
+        }),
+      ),
+    );
+  }
+
+  void _clearSounds() {
+    _lastSoundUpdate = _pendingSoundKey = null;
+    _soundPhase = null;
+    unawaited(_quiet(() => _channel.invokeMethod<void>('clearSounds')));
   }
 
   void _endPresentation() {
@@ -212,6 +269,7 @@ class CallPlatform extends ChangeNotifier {
     _session = current;
     _api = api;
     if (current?.token != _token) {
+      _clearSounds();
       _token = current?.token;
       _invalidateRegistration();
       _idleCleared = false;
@@ -368,6 +426,42 @@ class CallPlatform extends ChangeNotifier {
       _quiet(() => _channel.invokeMethod<void>('fullScreenSettings'));
   Future<void> settings() =>
       _quiet(() => _channel.invokeMethod<void>('notificationSettings'));
+  Future<void> ringtoneSettings() =>
+      _quiet(() => _channel.invokeMethod<void>('ringtoneSettings'));
+  Future<bool?> exportRingtone() async {
+    if (!enabled) return false;
+    try {
+      return await _channel.invokeMethod<bool>('exportRingtone');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, bool>> soundSettings() async {
+    if (!enabled) return {};
+    try {
+      return await _channel.invokeMapMethod<String, bool>('soundSettings') ??
+          {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<bool> setSoundSetting(String name, bool value) async {
+    if (!enabled || !{'keypad_tones', 'call_sounds'}.contains(name)) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>('setSoundSetting', {
+            'name': name,
+            'enabled': value,
+          }) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _quiet(Future<void> Function() action) async {
     try {
       await action();
@@ -376,6 +470,7 @@ class CallPlatform extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (enabled) _clearSounds();
     _endPresentation();
     _disposed = true;
     _invalidateRegistration();

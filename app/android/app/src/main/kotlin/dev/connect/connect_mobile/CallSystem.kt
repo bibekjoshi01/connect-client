@@ -13,7 +13,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -66,7 +65,7 @@ class CallSystem(private val app: ConnectApplication) {
     private var pendingAction: Map<String, String>? = null
     private var ringingHint: SystemCall? = null
     private var telecomActive = false
-    private val ringback = OutgoingRingback(app)
+    private val sounds = CallSounds(app)
     private val receipts = CallAlertReceipt(app.getString(R.string.connect_api_origin))
     private var receiptAttempt: String? = null
     private var proximity: PowerManager.WakeLock? = null
@@ -103,7 +102,7 @@ class CallSystem(private val app: ConnectApplication) {
                 NotificationManager.IMPORTANCE_HIGH,
             )
         ring.setSound(
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+            ConnectRingtoneProvider.soundUri(app.packageName),
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build(),
         )
         ring.enableVibration(true)
@@ -125,6 +124,7 @@ class CallSystem(private val app: ConnectApplication) {
 
     fun attach(value: Activity) {
         activity = value
+        sounds.availability(true, active)
         if (current != null) {
             (value as? MainActivity)?.showCallOverLock(true)
             value.volumeControlStream = AudioManager.STREAM_VOICE_CALL
@@ -135,6 +135,7 @@ class CallSystem(private val app: ConnectApplication) {
     fun detach(value: Activity) {
         if (activity === value) {
             activity = null
+            sounds.availability(current != null, active)
             // A request outlived by its activity never gets a result; answer it so
             // Dart stops waiting and a later tap can show the dialog again.
             notificationsPermission?.success(false)
@@ -147,6 +148,55 @@ class CallSystem(private val app: ConnectApplication) {
         channel = value
         value.setMethodCallHandler { call, result ->
             when (call.method) {
+                "keypad" -> {
+                    val digit = call.argument<String>("digit").orEmpty()
+                    sounds.digit(digit, activity != null, current != null)
+                    result.success(null)
+                }
+                "soundSettings" -> result.success(sounds.settings())
+                "exportRingtone" -> {
+                    val host = activity as? MainActivity
+                    if (host == null) result.success(false) else host.exportRingtone(result)
+                }
+                "setSoundSetting" -> {
+                    val name = call.argument<String>("name").orEmpty()
+                    val enabled = call.argument<Boolean>("enabled")
+                    result.success(enabled != null && sounds.setting(name, enabled))
+                }
+                "clearSounds" -> {
+                    sounds.reset()
+                    result.success(null)
+                }
+                "soundState" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val phase = args?.get("phase") as? String
+                    val key = args?.get("key") as? String
+                    if (phase == "idle") {
+                        sounds.update(null, activity != null || current != null, active)
+                        if (current == null) activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
+                        result.success(null)
+                    } else if (args != null && key != null &&
+                        (validId(key) || Regex("pending-[1-9][0-9]{0,9}").matches(key)) &&
+                        phase in setOf("inviting", "ringing", "accepted", "connected", "ended")) {
+                        sounds.update(
+                            SoundCall(
+                                key, phase!!,
+                                incoming = args["incoming"] == true,
+                                alerted = args["alerted"] == true,
+                                audioActive = args["audio_active"] == true,
+                                reconnecting = args["reconnecting"] == true,
+                                ending = args["ending"] == true,
+                                failed = args["failed"] == true,
+                                reason = (args["reason"] as? String)?.take(32),
+                                deadlineMs = (args["deadline_ms"] as? Number)?.toLong(),
+                            ),
+                            activity != null || current != null,
+                            active,
+                        )
+                        activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
+                        result.success(null)
+                    } else result.error("invalid", "Invalid sound state", null)
+                }
                 "update" -> {
                     val map = call.arguments as? Map<*, *>
                     val id = map?.get("call_id") as? String
@@ -180,6 +230,7 @@ class CallSystem(private val app: ConnectApplication) {
                     // A new Dart isolate has no retained consent. A hot restart
                     // must release the previous isolate's native call resources.
                     current?.let { end(it.id) }
+                    sounds.reset()
                     result.success(activity != null)
                 }
                 "verifiedIdle" -> {
@@ -250,6 +301,14 @@ class CallSystem(private val app: ConnectApplication) {
                     )
                     result.success(null)
                 }
+                "ringtoneSettings" -> {
+                    activity?.startActivity(
+                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, "connect_incoming")
+                    )
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -285,7 +344,6 @@ class CallSystem(private val app: ConnectApplication) {
         } else current = call.copy(connectedAt = current!!.connectedAt)
         if (call.audioActive && current!!.connectedAt == 0L)
             current = current!!.copy(connectedAt = System.currentTimeMillis())
-        ringback.update(!call.incoming && call.state == "ringing" && call.alerted)
         activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
         (activity as? MainActivity)?.showCallOverLock(true)
         manager.cancel(INCOMING_ID)
@@ -610,14 +668,10 @@ class CallSystem(private val app: ConnectApplication) {
             }
         if (deadline <= System.currentTimeMillis()) return "expired"
         if (deadline > System.currentTimeMillis() + 60000) return "invalid"
-        val cidn = data["cidn"] ?: return "invalid"
-        val name = data["username"] ?: return "invalid"
-        if (
-            !Regex("[0-9]{10}").matches(cidn) ||
-                cidn.all { it == cidn.first() } ||
-                !Regex("[a-z][a-z0-9_]{2,31}").matches(name)
-        )
-            return "invalid"
+        // Provider wakeups carry no caller identity. Display only a generic
+        // hint; authenticated signaling supplies the real name/CIDN afterward.
+        val cidn = ""
+        val name = "Connect"
         if (
             !manager.areNotificationsEnabled() ||
                 manager.getNotificationChannel("connect_incoming")?.importance ==
@@ -713,7 +767,7 @@ class CallSystem(private val app: ConnectApplication) {
         else cidn
 
     private fun stopRingback() {
-        ringback.stop()
+        sounds.stopProgress()
     }
 
     private fun syncProximity() {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:connect_mobile/recents/recents.dart';
@@ -13,6 +14,24 @@ CallRecord record(String cidn, {bool incoming = false, bool answered = true}) =>
       at: DateTime(2026, 12, 6, 9, 41),
       seconds: answered ? 125 : 0,
     );
+
+class DelayedRecentsStore extends MemoryRecentsStore {
+  DelayedRecentsStore(super.initial);
+  Completer<void>? gate;
+  final writing = Completer<void>();
+  bool fail = false;
+
+  @override
+  Future<void> write(List<CallRecord> records) async {
+    if (fail) throw StateError('synthetic write failure');
+    if (gate != null) {
+      if (!writing.isCompleted) writing.complete();
+      await gate!.future;
+      gate = null;
+    }
+    await super.write(records);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -64,6 +83,11 @@ void main() {
     expect(recents.error, isNotNull);
     await recents.add(record('9876543210'));
     expect(await storage.read(key: key), corrupt);
+    await expectLater(
+      recents.remove([record('9876543210')]),
+      throwsA(isA<RecentsFailure>()),
+    );
+    expect(await storage.read(key: key), corrupt);
     recents.dispose();
   });
 
@@ -75,4 +99,48 @@ void main() {
     expect(read.single.cidn, '9876543210');
     expect(read.single.missed, isTrue);
   });
+
+  test(
+    'deletion persists selected instances and preserves concurrent new calls',
+    () async {
+      final first = record('9876543210');
+      final second = record('9876543210', incoming: true);
+      final latest = record('1234567890');
+      final store = DelayedRecentsStore([first, second])
+        ..gate = Completer<void>();
+      final recents = RecentsController(store);
+      await recents.load();
+      final deletion = recents.remove([first]);
+      await store.writing.future;
+      final addition = recents.add(latest);
+      expect(recents.records, [first, second]);
+      store.gate!.complete();
+      await deletion;
+      await addition;
+      expect(recents.records, [latest, second]);
+      expect(await store.read(), [latest, second]);
+      recents.dispose();
+    },
+  );
+
+  test(
+    'failed deletion retains history and does not block later writes',
+    () async {
+      final first = record('9876543210');
+      final latest = record('1234567890');
+      final store = DelayedRecentsStore([first])..fail = true;
+      final recents = RecentsController(store);
+      await recents.load();
+      await expectLater(
+        recents.remove([first]),
+        throwsA(isA<RecentsFailure>()),
+      );
+      expect(recents.records, [first]);
+      expect(await store.read(), [first]);
+      store.fail = false;
+      await recents.add(latest);
+      expect(recents.records, [latest, first]);
+      recents.dispose();
+    },
+  );
 }

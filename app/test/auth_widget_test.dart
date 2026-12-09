@@ -2,6 +2,7 @@ import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/recents/recents.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'auth_fakes.dart';
@@ -59,6 +60,37 @@ Future<void> saveCodes(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('local fingerprint can be compared without an active call', (
+    tester,
+  ) async {
+    const channel = MethodChannel('connect/audio');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'identity') {
+            final args = call.arguments as Map;
+            expect(args['account_id'], testSession().profile.accountId);
+            expect(args['local_cidn'], testSession().profile.cidn);
+            return 'a' * 64;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    await start(
+      tester,
+      FakeAuthApi(),
+      MemorySessionStore()..value = testSession(),
+    );
+    await tap(tester, find.byKey(const ValueKey('home-tab')));
+    await tap(tester, find.text('Privacy & Device'));
+    await tap(tester, find.byKey(const ValueKey('show-security-fingerprint')));
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(List.filled(8, 'aaaaaaaa').join(' ')), findsOneWidget);
+    await tap(tester, find.text('Close'));
+    expect(find.byType(AlertDialog), findsNothing);
+  });
   testWidgets(
     'CIDN login surfaces invalid credentials and then opens the server profile',
     (tester) async {

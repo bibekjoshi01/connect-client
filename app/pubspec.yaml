@@ -1,7 +1,7 @@
 name: connect_mobile
 description: "Connect Android application with CIDN account authentication."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.13.7
@@ -24,6 +24,7 @@ flutter:
   assets:
     - assets/fonts/Inter-LICENSE.txt
     - assets/images/connect_logo.png
+    - assets/licenses/opus-COPYING.txt
   fonts:
     - family: Inter
       fonts:

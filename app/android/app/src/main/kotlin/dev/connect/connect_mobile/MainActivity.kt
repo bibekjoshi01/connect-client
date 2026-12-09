@@ -3,6 +3,7 @@ package dev.connect.connect_mobile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
@@ -13,14 +14,68 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.*
 
 class MainActivity : FlutterActivity() {
+    private val exports = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var ringtoneExport: MethodChannel.Result? = null
     private val runtime
         get() = application as ConnectApplication
 
     override fun provideFlutterEngine(context: Context): FlutterEngine = runtime.flutterEngine()
 
     override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    @Suppress("DEPRECATION")
+    internal fun exportRingtone(result: MethodChannel.Result) {
+        if (ringtoneExport != null) { result.success(false); return }
+        ringtoneExport = result
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("audio/wav")
+                    .putExtra(Intent.EXTRA_TITLE, "Connect.wav"),
+                8103,
+            )
+        } catch (_: Exception) {
+            ringtoneExport = null
+            result.success(false)
+        }
+    }
+
+    @Deprecated("Legacy Activity result API required by FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 8103) return
+        val result = ringtoneExport ?: return
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            ringtoneExport = null
+            result.success(null)
+            return
+        }
+        exports.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { output ->
+                        resources.openRawResource(R.raw.connect_incoming_v1).use { it.copyTo(output) }
+                    } != null
+                } catch (_: Exception) { false }
+            }
+            if (ringtoneExport === result) {
+                ringtoneExport = null
+                result.success(saved)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        exports.cancel()
+        ringtoneExport?.success(null)
+        ringtoneExport = null
+        super.onDestroy()
+    }
 
     override fun onStart() {
         super.onStart()

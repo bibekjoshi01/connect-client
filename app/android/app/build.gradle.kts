@@ -33,6 +33,7 @@ android {
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -124,6 +125,12 @@ tasks.matching { it.name == "packageDebugUnitTestForUnitTest" }.configureEach {
 
 // Platform calling and push transport only; our native media engine is unchanged.
 dependencies {
+    // Flutter integration_test pins an older runner in the target debug app.
+    // Keep target/test classpaths consistent; these never enter release builds.
+    debugImplementation("androidx.test:runner:1.7.0")
+    debugImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
     implementation("androidx.core:core-telecom:1.0.0")

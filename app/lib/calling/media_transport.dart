@@ -33,18 +33,17 @@ class MediaTransport {
         baseUrl: baseUrl,
         path: '/v1/calls/$callId/media',
         token: token,
-        protocol: 'connect.media.v1',
-        maximumBytes: 172,
+        protocol: 'connect.media.e2ee.v2',
+        maximumBytes: 18432,
       ),
     );
   }
 }
 
+// Transport bounds only. Native endpoint TLS authenticates/decrypts these bytes;
+// Dart and the relay must never treat this check as media authentication.
 bool validVoicePacket(Uint8List packet) =>
-    packet.length == 172 &&
-    packet[0] == 0x80 &&
-    packet[1] & 0x7f == 0 &&
-    packet.sublist(8, 12).any((value) => value != 0);
+    packet.isNotEmpty && packet.length <= 18432;
 
 class _MediaSocket implements MediaConnection {
   _MediaSocket(this.connection);

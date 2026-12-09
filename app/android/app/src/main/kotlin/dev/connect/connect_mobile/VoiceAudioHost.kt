@@ -15,13 +15,15 @@ import android.os.Looper
 import android.os.Process
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-// Android owns device I/O/routing. Only encoded RTP frames cross the Flutter bridge.
+// Android owns device I/O/routing and endpoint TLS. Only ciphertext and public
+// verification state cross the Flutter bridge; PCM and plaintext RTP stay native.
 class VoiceAudioHost(
     private val context: Context,
     private val channel: MethodChannel,
@@ -60,6 +62,7 @@ class VoiceAudioHost(
     @Volatile private var startingId: String? = null
     private var permission: MethodChannel.Result? = null
     private var packetInFlight = false
+    private val wireQueue = ArrayDeque<ByteArray>()
 
     init {
         channel.setMethodCallHandler(::handle)
@@ -93,7 +96,18 @@ class VoiceAudioHost(
     // One acknowledged platform message in flight. A stalled Dart isolate cannot
     // build an unbounded engine message queue or keep capture alive indefinitely.
     private fun emitPacket(id: String, packet: ByteArray) {
-        if (closed || session?.id != id || packetInFlight) return
+        if (closed || session?.id != id) return
+        if (wireQueue.size >= 16) {
+            stopCurrent("interrupted")
+            return
+        }
+        wireQueue.add(packet)
+        drainPackets(id)
+    }
+
+    private fun drainPackets(id: String) {
+        if (closed || session?.id != id || packetInFlight || wireQueue.isEmpty()) return
+        val packet = wireQueue.removeFirst()
         packetInFlight = true
         val generation = epoch.get()
         val timeout = Runnable {
@@ -106,7 +120,10 @@ class VoiceAudioHost(
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
                     main.removeCallbacks(timeout)
-                    if (epoch.get() == generation) packetInFlight = false
+                    if (epoch.get() == generation) {
+                        packetInFlight = false
+                        drainPackets(id)
+                    }
                 }
 
                 override fun error(code: String, message: String?, details: Any?) {
@@ -151,6 +168,24 @@ class VoiceAudioHost(
             }
             return
         }
+        if (call.method == "identity") {
+            val origin = call.argument<String>("origin")
+            val account = call.argument<String>("account_id")
+            val local = call.argument<String>("local_cidn")
+            if (origin == null || account == null || local == null) {
+                result.error("invalid", "Missing account identity", null)
+                return
+            }
+            executor.execute {
+                try {
+                    val fingerprint = MediaIdentity(context, origin, account, local).fingerprint
+                    main.post { result.success(fingerprint) }
+                } catch (_: Exception) {
+                    main.post { result.error("security", "Identity unavailable", null) }
+                }
+            }
+            return
+        }
         val id = call.argument<String>("call_id")
         if (id == null || !Regex("[0-9a-f-]{36}").matches(id)) {
             result.error("invalid", "Invalid audio call", null)
@@ -179,6 +214,16 @@ class VoiceAudioHost(
                     result.error("busy", "Audio unavailable", null)
                     return
                 }
+                val origin = call.argument<String>("origin")
+                val account = call.argument<String>("account_id")
+                val local = call.argument<String>("local_cidn")
+                val peer = call.argument<String>("peer_cidn")
+                val incoming = call.argument<Boolean>("incoming")
+                if (origin == null || account == null || local == null || peer == null || incoming == null) {
+                    starting.set(false)
+                    result.error("invalid", "Missing call identity", null)
+                    return
+                }
                 val generation = epoch.incrementAndGet()
                 startingId = id
                 system.prepareAudio(id) { prepared ->
@@ -198,6 +243,15 @@ class VoiceAudioHost(
                                     ssrc,
                                     sequence,
                                     timestamp,
+                                    MediaIdentity(context, origin, account, peer),
+                                    CallBinding(id, local, peer, origin),
+                                    incoming,
+                                    { fingerprint, own, verified ->
+                                        main.post {
+                                            if (epoch.get() == generation && session?.id == id)
+                                                emit(id, "security", mapOf("peer" to fingerprint, "local" to own, "verified" to verified))
+                                        }
+                                    },
                                     { packet -> emitPacket(id, packet) },
                                     {
                                         main.post {
@@ -231,10 +285,37 @@ class VoiceAudioHost(
                     }
                 }
             }
-            "receive" -> {
+            "mediaReady", "receive" -> {
                 val current = session
                 val packet = call.argument<ByteArray>("packet")
-                result.success(current?.id == id && packet?.size == 172 && current.receive(packet))
+                if (current?.id != id || (call.method == "receive" && (packet == null || packet.size !in 1..MAX_CIPHER_BYTES))) {
+                    result.success(false)
+                    return
+                }
+                val generation = epoch.get()
+                executor.execute {
+                    try {
+                        val accepted = if (call.method == "mediaReady") { current.beginSecure(); false } else current.receive(packet!!)
+                        main.post { result.success(epoch.get() == generation && accepted) }
+                    } catch (error: Exception) {
+                        val changed = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<PeerKeyChanged>().firstOrNull()
+                        main.post {
+                            if (epoch.get() == generation) {
+                                if (changed != null) emit(id, "keyChanged", mapOf("peer" to changed.fingerprint, "local" to current.fingerprint))
+                                stopCurrent("security")
+                            }
+                            result.error("security", "Unable to authenticate call", null)
+                        }
+                    }
+                }
+            }
+            "verifyPeer" -> {
+                try {
+                    MediaIdentity(context, call.argument<String>("origin")!!,
+                        call.argument<String>("account_id")!!, call.argument<String>("peer_cidn")!!)
+                        .verify(call.argument<String>("fingerprint")!!, call.argument<Boolean>("replace") == true)
+                    result.success(true)
+                } catch (_: Exception) { result.error("security", "Unable to save peer identity", null) }
             }
             "mute" -> {
                 val current = session
@@ -268,6 +349,7 @@ class VoiceAudioHost(
         synchronized(stateLock) {
             epoch.incrementAndGet()
             packetInFlight = false
+            wireQueue.clear()
             val old = session
             session = null
             old?.stopNow()
@@ -318,7 +400,7 @@ private class AndroidCapture : AudioCapture {
     init {
         val minimum =
             AudioRecord.getMinBufferSize(
-                8000,
+                48000,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
@@ -328,7 +410,7 @@ private class AndroidCapture : AudioCapture {
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setAudioFormat(
                     AudioFormat.Builder()
-                        .setSampleRate(8000)
+                        .setSampleRate(48000)
                         .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build()
@@ -373,7 +455,7 @@ private class AndroidPlayback : AudioPlayback {
     init {
         val minimum =
             AudioTrack.getMinBufferSize(
-                8000,
+                48000,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
@@ -388,7 +470,7 @@ private class AndroidPlayback : AudioPlayback {
                 )
                 .setAudioFormat(
                     AudioFormat.Builder()
-                        .setSampleRate(8000)
+                        .setSampleRate(48000)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .build()
@@ -433,6 +515,10 @@ private class VoiceSession(
     ssrc: Long,
     sequence: Int,
     timestamp: Long,
+    identity: MediaIdentity,
+    binding: CallBinding,
+    incoming: Boolean,
+    private val authenticated: (String, String, Boolean) -> Unit,
     private val captured: (ByteArray) -> Unit,
     private val interrupted: () -> Unit,
 ) {
@@ -441,10 +527,19 @@ private class VoiceSession(
     @Volatile private var handle: Long = 0
     private var recording: Thread? = null
     private var playing: Thread? = null
-    private val queue = ArrayBlockingQueue<ByteArray>(6)
+    private val queue = ArrayBlockingQueue<ByteArray>(16)
     private val pump = AtomicBoolean()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
+    @Volatile private var audioStarted = false
+    val fingerprint = identity.fingerprint
+    private val secure = EndpointTls(endpointEngine(identity.keys, identity, incoming), binding, identity,
+        { packet -> check(queue.offer(packet)); postPump() },
+        { peer, verified ->
+            authenticated(peer, fingerprint, verified)
+            startAudio()
+        },
+        { packet -> running && audioStarted && NativeVoice.receive(handle, packet) })
     @Volatile private var localMuted = false
     @Volatile private var osMuted = false
 
@@ -460,8 +555,13 @@ private class VoiceSession(
         }
     }
 
-    fun start() {
-        running = true
+    fun start() { running = true }
+
+    @Synchronized fun beginSecure() { check(running); secure.begin() }
+
+    private fun startAudio() {
+        check(running && !audioStarted)
+        audioStarted = true
         playback!!.start()
         capture!!.start()
         recording =
@@ -469,18 +569,16 @@ private class VoiceSession(
                     {
                         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
                         try {
-                            val frame = ShortArray(160)
+                            val frame = ShortArray(960)
                             while (running) {
                                 if (!capture!!.read(frame)) break
                                 if (!running) break
                                 val packet =
                                     NativeVoice.capture(handle, frame, localMuted || osMuted)
                                         ?: break
-                                if (!queue.offer(packet)) {
-                                    queue.poll()
-                                    queue.offer(packet)
+                                synchronized(this@VoiceSession) {
+                                    if (running) secure.send(packet)
                                 }
-                                postPump()
                             }
                         } catch (_: Exception) {} finally {
                             if (running) interrupted()
@@ -522,18 +620,19 @@ private class VoiceSession(
 
     fun mute(value: Boolean) {
         localMuted = value
-        if (value) queue.clear()
+        // Ciphertext is an ordered TLS stream; never discard already encrypted bytes.
     }
 
     fun systemMute(value: Boolean) {
         osMuted = value
-        if (value) queue.clear()
+        // Ciphertext is an ordered TLS stream; never discard already encrypted bytes.
     }
 
-    fun receive(packet: ByteArray): Boolean = running && NativeVoice.receive(handle, packet)
+    @Synchronized fun receive(packet: ByteArray): Boolean = running && secure.receive(packet)
 
     fun stopNow() {
         running = false
+        audioStarted = false
         queue.clear()
         capture?.stop()
         playback?.stop()
@@ -548,6 +647,7 @@ private class VoiceSession(
         playback?.release()
         capture = null
         playback = null
+        secure.close()
         if (handle != 0L) {
             NativeVoice.close(handle)
             handle = 0

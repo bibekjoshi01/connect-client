@@ -37,8 +37,6 @@ class IncomingPushReceiverTest {
                 mapOf(
                     "kind" to kind,
                     "call_id" to callId,
-                    "cidn" to "0123456789",
-                    "username" to "alice",
                     "deadline" to
                         Instant.ofEpochMilli(
                                 System.currentTimeMillis() + if (expired) -1000 else 30000
@@ -53,6 +51,7 @@ class IncomingPushReceiverTest {
         receiver.onMessageReceived(message())
         val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
         assertNotNull(notification)
+        assertEquals("Connect", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(Notification.CATEGORY_CALL, notification.category)
         assertNotNull(notification.contentIntent)
         assertNotNull(notification.fullScreenIntent)

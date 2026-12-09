@@ -196,10 +196,7 @@ void main() {
       );
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(find.text('Calling…'), findsOneWidget);
-      expect(
-        find.text('Voice call · encrypted to the relay server'),
-        findsOneWidget,
-      );
+      expect(find.text('Securing your call…'), findsOneWidget);
       expect(find.byKey(const ValueKey('mute-control')), findsNothing);
       await tapVisible(tester, find.byKey(const ValueKey('end-call')));
       expect(find.text('Call cancelled'), findsOneWidget);
@@ -335,7 +332,12 @@ void main() {
     }
     await tapVisible(tester, find.text('Notifications & Sounds'));
     expect(find.text('Ringtone & Vibration'), findsOneWidget);
-    expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.byType(SwitchListTile), findsNWidgets(2));
+    for (final key in ['keypad-tones', 'call-sounds']) {
+      final toggle = tester.widget<SwitchListTile>(find.byKey(ValueKey(key)));
+      expect(toggle.value, isTrue);
+      expect(toggle.onChanged, isNull);
+    }
     expect(find.text('Call Notifications'), findsOneWidget);
     expect(find.text('Lock Screen'), findsOneWidget);
     await tester.pageBack();

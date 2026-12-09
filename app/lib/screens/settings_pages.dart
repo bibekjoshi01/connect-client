@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../ui/components.dart';
 import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
+import '../auth/auth_controller.dart';
 
 class MyCallIdScreen extends StatelessWidget {
   const MyCallIdScreen({super.key, required this.username, required this.cidn});
@@ -89,6 +90,7 @@ class PreferencesScreen extends StatefulWidget {
 class _PreferencesScreenState extends State<PreferencesScreen>
     with WidgetsBindingObserver {
   Map<String, bool> _flags = {};
+  Map<String, bool> _sounds = {};
   bool _busy = false;
   void _registrationChanged() {
     if (mounted) setState(() {});
@@ -116,8 +118,40 @@ class _PreferencesScreenState extends State<PreferencesScreen>
 
   Future<void> _refresh() async {
     final flags = await widget.platform.capabilities();
+    final sounds = await widget.platform.soundSettings();
     if (mounted) {
-      setState(() => _flags = flags);
+      setState(() {
+        _flags = flags;
+        _sounds = sounds;
+      });
+    }
+  }
+
+  Future<void> _setSound(String name, bool value) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final saved = await widget.platform.setSoundSetting(name, value);
+    await _refresh();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!saved) {
+      showFeedback(context, 'Could not save sound preferences. Try again.');
+    }
+  }
+
+  Future<void> _saveRingtone() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final saved = await widget.platform.exportRingtone();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (saved == true) {
+      showFeedback(
+        context,
+        'Saved. Choose Connect.wav in Ringtone & Vibration.',
+      );
+    } else if (saved == false) {
+      showFeedback(context, 'Could not save the ringtone. Please try again.');
     }
   }
 
@@ -168,13 +202,46 @@ class _PreferencesScreenState extends State<PreferencesScreen>
           const SectionLabel('Sounds'),
           GroupCard(
             children: [
+              SwitchListTile(
+                key: const ValueKey('keypad-tones'),
+                secondary: const Icon(Icons.dialpad_rounded),
+                title: const Text('Keypad Tones'),
+                subtitle: const Text(
+                  'Also follows your phone’s dial-pad sound setting.',
+                ),
+                value: _sounds['keypad_tones'] ?? true,
+                onChanged: widget.platform.enabled && !_busy
+                    ? (value) => _setSound('keypad_tones', value)
+                    : null,
+              ),
+              SwitchListTile(
+                key: const ValueKey('call-sounds'),
+                secondary: const Icon(Icons.graphic_eq_rounded),
+                title: const Text('Call Sounds'),
+                subtitle: const Text(
+                  'Calling, connection and call-ended tones.',
+                ),
+                value: _sounds['call_sounds'] ?? true,
+                onChanged: widget.platform.enabled && !_busy
+                    ? (value) => _setSound('call_sounds', value)
+                    : null,
+              ),
               ListTile(
                 leading: const Icon(Icons.volume_up_outlined),
                 title: const Text('Ringtone & Vibration'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: widget.platform.enabled
-                    ? widget.platform.settings
+                    ? widget.platform.ringtoneSettings
                     : null,
+              ),
+              ListTile(
+                key: const ValueKey('save-connect-ringtone'),
+                leading: const Icon(Icons.download_rounded),
+                title: const Text('Save Connect Ringtone'),
+                subtitle: const Text(
+                  'Save the original tone, then choose it in Ringtone & Vibration.',
+                ),
+                onTap: widget.platform.enabled && !_busy ? _saveRingtone : null,
               ),
             ],
           ),
@@ -248,7 +315,7 @@ class HelpScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const SupportingText(
-            'Your calls are encrypted in transit.',
+            'Your calls are end-to-end encrypted. Compare fingerprints in the call screen to verify the other person’s device.',
             center: true,
           ),
         ],
@@ -257,16 +324,111 @@ class HelpScreen extends StatelessWidget {
   );
 }
 
-class PrivacyScreen extends StatelessWidget {
-  const PrivacyScreen({super.key});
+class PrivacyScreen extends StatefulWidget {
+  const PrivacyScreen({super.key, required this.auth});
+  final AuthController auth;
+  @override
+  State<PrivacyScreen> createState() => _PrivacyScreenState();
+}
+
+class _PrivacyScreenState extends State<PrivacyScreen> {
+  bool _loading = false;
+  AuthController get auth => widget.auth;
+
+  Future<void> _fingerprint(BuildContext context) async {
+    final profile = auth.session?.profile;
+    if (profile == null || _loading) return;
+    setState(() => _loading = true);
+    try {
+      final value = await const MethodChannel('connect/audio')
+          .invokeMethod<String>('identity', {
+            'origin': auth.api.origin,
+            'account_id': profile.accountId,
+            'local_cidn': profile.cidn,
+          });
+      if (!context.mounted ||
+          auth.session?.profile.accountId != profile.accountId) {
+        return;
+      }
+      if (value == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+        throw StateError('Identity unavailable');
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Your Security Fingerprint'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Share this fingerprint through another trusted channel. The other person should compare it with the fingerprint shown for you in their call screen.',
+                ),
+                const SizedBox(height: 20),
+                SelectableText(
+                  [
+                    for (var i = 0; i < value.length; i += 8)
+                      value.substring(i, i + 8),
+                  ].join(' '),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Changing phones or reinstalling Connect creates a new device key. Your private key is never shared.',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) {
+        showFeedback(
+          context,
+          'Could not load your security fingerprint. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Privacy & Device')),
-    body: const SafeArea(
+    body: SafeArea(
       child: PageContent(
         children: [
-          SectionLabel('Your Account'),
+          const SectionLabel('Your Calls'),
           SurfaceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('End-to-End Encryption'),
+                const SizedBox(height: 12),
+                const SupportingText(
+                  'Only the phones in your call can decrypt its audio. Compare security fingerprints through another trusted channel to verify the other device. Connect does not record your calls.',
+                ),
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  key: const ValueKey('show-security-fingerprint'),
+                  onPressed: _loading ? null : () => _fingerprint(context),
+                  icon: const Icon(Icons.key_outlined),
+                  label: Text(
+                    _loading ? 'Loading…' : 'Your Security Fingerprint',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SectionLabel('Your Account'),
+          const SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -278,8 +440,8 @@ class PrivacyScreen extends StatelessWidget {
               ],
             ),
           ),
-          SectionLabel('Device Access'),
-          SurfaceCard(
+          const SectionLabel('Device Access'),
+          const SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

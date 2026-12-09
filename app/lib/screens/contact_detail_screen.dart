@@ -99,22 +99,73 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
       }
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
-      final history = widget.recents.forCidn(contact.cidn).take(5).toList();
-      final username = history
+      final records = widget.recents.forCidn(contact.cidn);
+      final history = records.take(5).toList();
+      final username = records
           .map((r) => r.username)
           .firstWhere((u) => u.isNotEmpty, orElse: () => '');
+      final nameStyle =
+          theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge!;
+      final usernameStyle = theme.textTheme.bodySmall!;
+      final textScaler = MediaQuery.textScalerOf(context);
+      final titleHeight =
+          textScaler.scale(nameStyle.fontSize!) * (nameStyle.height ?? 1.2) +
+          (username.isEmpty
+              ? 0
+              : textScaler.scale(usernameStyle.fontSize!) *
+                    (usernameStyle.height ?? 1.2)) +
+          12;
       return Scaffold(
         appBar: AppBar(
+          toolbarHeight: titleHeight.clamp(kToolbarHeight, double.infinity),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                contact.name,
+                key: const ValueKey('contact-detail-name'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: nameStyle,
+              ),
+              if (username.isNotEmpty)
+                Text(
+                  '@$username',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: usernameStyle.copyWith(color: colors.onSurfaceVariant),
+                ),
+            ],
+          ),
           leading: IconButton(
             tooltip: 'Back',
             icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 22),
             onPressed: () => Navigator.maybePop(context),
           ),
+          actions: [
+            IconButton(
+              key: const ValueKey('call-contact-detail'),
+              tooltip: 'Call',
+              onPressed: _busy ? null : _call,
+              icon: const Icon(Icons.call_outlined),
+            ),
+            IconButton(
+              key: const ValueKey('edit-contact'),
+              tooltip: 'Edit',
+              onPressed: _ready
+                  ? () =>
+                        editContact(context, widget.contacts, contact: contact)
+                  : null,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+            const SizedBox(width: 8),
+          ],
         ),
         body: SafeArea(
           top: false,
           child: PageContent(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+            padding: const EdgeInsets.fromLTRB(16, 32, 16, 32),
             children: [
               Center(
                 child: PersonAvatar(
@@ -123,51 +174,7 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                   tint: avatarTint(contact.cidn),
                 ),
               ),
-              const SizedBox(height: 18),
-              Text(
-                contact.name,
-                key: const ValueKey('contact-detail-name'),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (username.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  '@$username',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
               const SizedBox(height: 22),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _Action(
-                    key: const ValueKey('call-contact-detail'),
-                    icon: Icons.call_outlined,
-                    label: 'Call',
-                    onTap: _call,
-                  ),
-                  const SizedBox(width: 8),
-                  _Action(
-                    key: const ValueKey('edit-contact'),
-                    icon: Icons.edit_outlined,
-                    label: 'Edit',
-                    onTap: _ready
-                        ? () => editContact(
-                            context,
-                            widget.contacts,
-                            contact: contact,
-                          )
-                        : null,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
               SurfaceCard(
                 padding: EdgeInsets.zero,
                 child: ListTile(
@@ -186,6 +193,23 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                     icon: const Icon(Icons.copy_rounded, size: 22),
                   ),
                 ),
+              ),
+              const SizedBox(height: 12),
+              GroupCard(
+                indent: 58,
+                children: [
+                  ListTile(
+                    key: const ValueKey('delete-contact'),
+                    minTileHeight: 52,
+                    enabled: _ready,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    iconColor: colors.error,
+                    textColor: colors.error,
+                    leading: const Icon(Icons.delete_outline_rounded),
+                    title: const Text('Delete Contact'),
+                    onTap: _delete,
+                  ),
+                ],
               ),
               if (history.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -240,66 +264,10 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
-              GroupCard(
-                indent: 58,
-                children: [
-                  ListTile(
-                    key: const ValueKey('delete-contact'),
-                    minTileHeight: 52,
-                    enabled: _ready,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                    iconColor: colors.error,
-                    textColor: colors.error,
-                    leading: const Icon(Icons.delete_outline_rounded),
-                    title: const Text('Delete Contact'),
-                    onTap: _delete,
-                  ),
-                ],
-              ),
             ],
           ),
         ),
       );
     },
   );
-}
-
-class _Action extends StatelessWidget {
-  const _Action({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: 89,
-      child: Column(
-        children: [
-          IconButton.filled(
-            tooltip: label,
-            onPressed: onTap,
-            style: IconButton.styleFrom(
-              backgroundColor: colors.primaryContainer,
-              foregroundColor: colors.primary,
-              fixedSize: const Size(56, 56),
-            ),
-            icon: Icon(icon, size: 22),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(fontWeight: FontWeight.w500),
-          ),
-        ],
-      ),
-    );
-  }
 }

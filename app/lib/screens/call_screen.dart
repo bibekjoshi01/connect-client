@@ -21,6 +21,93 @@ class CallScreen extends StatelessWidget {
   final VoiceController voice;
   final ContactsController? contacts;
 
+  Future<void> _securityDetails(BuildContext context) async {
+    final identity = voice.security;
+    if (identity == null) return;
+    var compared = false;
+    String fingerprint(String value) =>
+        [for (var i = 0; i < value.length; i += 8) value.substring(i, i + 8)]
+            .join(' ');
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(
+            identity.changed ? 'Security Key Changed' : 'Verify Encryption',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  identity.changed
+                      ? 'This person may have changed phones or reinstalled Connect. The call was stopped. Compare their new fingerprint through another trusted channel before trusting it.'
+                      : 'Compare your fingerprint with the one shown for you on the other person’s phone, through another trusted channel. Encryption alone does not verify who is speaking.',
+                ),
+                const SizedBox(height: 20),
+                const Text('Your Fingerprint'),
+                const SizedBox(height: 8),
+                SelectableText(fingerprint(identity.local)),
+                const SizedBox(height: 20),
+                Text(
+                  identity.changed
+                      ? 'Their New Fingerprint'
+                      : 'Their Fingerprint',
+                ),
+                const SizedBox(height: 8),
+                SelectableText(fingerprint(identity.peer)),
+                if (!identity.verified)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'I compared the fingerprints through another trusted channel.',
+                    ),
+                    value: compared,
+                    onChanged: (value) =>
+                        setState(() => compared = value == true),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Close'),
+            ),
+            if (!identity.verified)
+              FilledButton(
+                onPressed: compared ? () => Navigator.pop(context, true) : null,
+                child: Text(
+                  identity.changed ? 'Trust New Key' : 'Mark Verified',
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (confirm == true) {
+      try {
+        await voice.verifyPeer(identity);
+        if (context.mounted) {
+          showFeedback(
+            context,
+            identity.changed
+                ? 'Key verified. You can call this person again.'
+                : 'Fingerprint verified.',
+          );
+        }
+      } catch (_) {
+        if (context.mounted) {
+          showFeedback(
+            context,
+            'Could not save verification. Please try again.',
+          );
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([calls, voice, ?contacts]),
@@ -66,7 +153,9 @@ class CallScreen extends StatelessWidget {
           voice.message ??
           (done
               ? 'Call finished'
-              : 'Voice call · encrypted to the relay server');
+              : voice.security != null && !voice.security!.changed
+              ? 'End-to-end encrypted${voice.security!.verified ? ' · Verified' : ''}'
+              : 'Securing your call…');
       const white70 = Color(0xB3FFFFFF);
       return PopScope(
         canPop: done,
@@ -80,254 +169,292 @@ class CallScreen extends StatelessWidget {
             body: _CallBackdrop(
               child: SafeArea(
                 child: LayoutBuilder(
-                  builder: (context, viewport) => SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minWidth: (viewport.maxWidth - 48).clamp(
-                          0,
-                          double.infinity,
+                  builder: (context, viewport) {
+                    final landscape = viewport.maxWidth > viewport.maxHeight;
+                    final compact = viewport.maxHeight < 700;
+                    final header = Column(
+                      children: [
+                        _Pill(text: note),
+                        if (voice.security != null)
+                          TextButton.icon(
+                            key: const ValueKey('verify-encryption'),
+                            onPressed: voice.controlsBusy
+                                ? null
+                                : () => _securityDetails(context),
+                            icon: Icon(
+                              voice.security!.changed
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.lock_outline_rounded,
+                            ),
+                            label: Text(
+                              voice.security!.changed
+                                  ? 'Review Security Change'
+                                  : voice.security!.verified
+                                  ? 'Encryption Details'
+                                  : 'Verify Encryption',
+                            ),
+                          ),
+                        const SizedBox(height: 22),
+                        if (incoming) ...[
+                          Text(
+                            status,
+                            key: const ValueKey('call-status'),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: white70,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                        ] else ...[
+                          PersonAvatar(
+                            savedName ??
+                                (call?.peerUsername.isNotEmpty == true
+                                    ? call!.peerUsername
+                                    : call?.peerCidn ?? 'Connect'),
+                            radius: 52,
+                            tint: avatarTint(call?.peerCidn ?? ''),
+                          ),
+                          const SizedBox(height: 24),
+                        ],
+                        Text(
+                          peerName,
+                          key: const ValueKey('call-peer'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 34,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -.5,
+                            color: Colors.white,
+                          ),
                         ),
-                        minHeight: (viewport.maxHeight - 44).clamp(
-                          0,
-                          double.infinity,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            children: [
-                              _Pill(text: note),
-                              const SizedBox(height: 22),
-                              if (incoming) ...[
-                                Text(
-                                  status,
-                                  key: const ValueKey('call-status'),
-                                  style: const TextStyle(
+                        if (peerDetail != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            peerDetail,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: white70,
+                            ),
+                          ),
+                        ],
+                        if (!incoming) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            status,
+                            key: const ValueKey('call-status'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w500,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              color: white70,
+                            ),
+                          ),
+                        ],
+                        if (calls.message != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            calls.message!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: white70),
+                          ),
+                        ],
+                        if (incoming) ...[
+                          const SizedBox(height: 36),
+                          _RingedAvatar(
+                            name:
+                                savedName ??
+                                (call!.peerUsername.isNotEmpty
+                                    ? call.peerUsername
+                                    : call.peerCidn),
+                            tint: avatarTint(call!.peerCidn),
+                          ),
+                        ],
+                      ],
+                    );
+                    final actions = Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (done)
+                          Padding(
+                            padding: EdgeInsets.zero,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                key: const ValueKey('close-call'),
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Done'),
+                              ),
+                            ),
+                          )
+                        else if (incoming)
+                          Padding(
+                            padding: EdgeInsets.zero,
+                            child: Column(
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 18,
+                                        ),
+                                        child: _RoundAction(
+                                          controlKey: const ValueKey(
+                                            'end-call',
+                                          ),
+                                          label: 'Decline',
+                                          icon: Icons.call_end_rounded,
+                                          color: AppTheme.endColor,
+                                          onPressed: calls.ending || calls.busy
+                                              ? null
+                                              : calls.end,
+                                        ),
+                                      ),
+                                    ),
+                                    _AnswerTrack(
+                                      height: compact ? 184 : 250,
+                                      onAccept:
+                                          calls.busy || voice.permissionPending
+                                          ? null
+                                          : () => unawaited(voice.accept()),
+                                    ),
+                                    const Expanded(child: SizedBox()),
+                                  ],
+                                ),
+                                const SizedBox(height: 18),
+                                const Text(
+                                  'Swipe up to answer',
+                                  style: TextStyle(
                                     fontSize: 13,
                                     color: white70,
                                   ),
                                 ),
-                                const SizedBox(height: 6),
-                              ] else ...[
-                                PersonAvatar(
-                                  savedName ??
-                                      (call?.peerUsername.isNotEmpty == true
-                                          ? call!.peerUsername
-                                          : call?.peerCidn ?? 'Connect'),
-                                  radius: 52,
-                                  tint: avatarTint(call?.peerCidn ?? ''),
-                                ),
-                                const SizedBox(height: 24),
                               ],
-                              Text(
-                                peerName,
-                                key: const ValueKey('call-peer'),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 34,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -.5,
-                                  color: Colors.white,
-                                ),
-                              ),
-                              if (peerDetail != null) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  peerDetail,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    color: white70,
-                                  ),
-                                ),
-                              ],
-                              if (!incoming) ...[
-                                const SizedBox(height: 8),
-                                Text(
-                                  status,
-                                  key: const ValueKey('call-status'),
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w500,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                    color: white70,
-                                  ),
-                                ),
-                              ],
-                              if (calls.message != null) ...[
-                                const SizedBox(height: 12),
-                                Text(
-                                  calls.message!,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(color: white70),
-                                ),
-                              ],
-                              if (incoming) ...[
-                                const SizedBox(height: 36),
-                                _RingedAvatar(
-                                  name:
-                                      savedName ??
-                                      (call!.peerUsername.isNotEmpty
-                                          ? call.peerUsername
-                                          : call.peerCidn),
-                                  tint: avatarTint(call!.peerCidn),
-                                ),
-                              ],
-                            ],
-                          ),
-                          if (done)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 40),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                  key: const ValueKey('close-call'),
-                                  onPressed: () => Navigator.of(context).pop(),
-                                  child: const Text('Done'),
-                                ),
-                              ),
-                            )
-                          else if (incoming)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 28),
-                              child: Column(
-                                children: [
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Expanded(
-                                        child: Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: 18,
-                                          ),
-                                          child: _RoundAction(
-                                            controlKey: const ValueKey(
-                                              'end-call',
-                                            ),
-                                            label: 'Decline',
-                                            icon: Icons.call_end_rounded,
-                                            color: AppTheme.endColor,
-                                            onPressed:
-                                                calls.ending || calls.busy
-                                                ? null
-                                                : calls.end,
-                                          ),
-                                        ),
-                                      ),
-                                      _AnswerTrack(
-                                        onAccept:
-                                            calls.busy ||
-                                                voice.permissionPending
-                                            ? null
-                                            : () => unawaited(voice.accept()),
-                                      ),
-                                      const Expanded(child: SizedBox()),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 18),
-                                  const Text(
-                                    'Swipe up to answer',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: white70,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          else
-                            Padding(
-                              padding: const EdgeInsets.only(top: 40),
-                              child: Column(
-                                children: [
-                                  if (voice.status == VoiceStatus.active)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 40,
-                                      ),
-                                      child: Wrap(
-                                        alignment: WrapAlignment.center,
-                                        spacing: 30,
-                                        runSpacing: 24,
-                                        children: [
-                                          _CallButton(
-                                            controlKey: const ValueKey(
-                                              'mute-control',
-                                            ),
-                                            label: voice.systemMuted
-                                                ? 'Muted by Android'
-                                                : voice.muted
-                                                ? 'Unmute'
-                                                : 'Mute',
-                                            icon: voice.muted
-                                                ? Icons.mic_off_outlined
-                                                : Icons.mic_none_outlined,
-                                            active: voice.muted,
-                                            onPressed:
-                                                voice.controlsBusy ||
-                                                    voice.systemMuted
-                                                ? null
-                                                : () => unawaited(
-                                                    voice.toggleMute(),
-                                                  ),
-                                          ),
-                                          _CallButton(
-                                            controlKey: const ValueKey(
-                                              'speaker-control',
-                                            ),
-                                            label: voice.speaker
-                                                ? 'Speaker on'
-                                                : 'Speaker',
-                                            icon: Icons.volume_up_outlined,
-                                            active: voice.speaker,
-                                            onPressed: voice.controlsBusy
-                                                ? null
-                                                : () => unawaited(
-                                                    voice.toggleSpeaker(),
-                                                  ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  IconButton.filled(
-                                    key: const ValueKey('end-call'),
-                                    tooltip:
-                                        call.phase == CallPhase.accepted ||
-                                            call.phase == CallPhase.connected
-                                        ? 'End call'
-                                        : 'Cancel',
-                                    onPressed:
-                                        calls.ending ||
-                                            calls.busy &&
-                                                call.phase != CallPhase.inviting
-                                        ? null
-                                        : calls.end,
-                                    style: IconButton.styleFrom(
-                                      backgroundColor: AppTheme.endColor,
-                                      foregroundColor: Colors.white,
-                                      disabledBackgroundColor: AppTheme.endColor
-                                          .withValues(alpha: .4),
-                                      fixedSize: const Size(120, 68),
-                                      shape: const StadiumBorder(),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.call_end_rounded,
-                                      size: 34,
-                                    ),
-                                  ),
-                                ],
-                              ),
                             ),
+                          )
+                        else
+                          Padding(
+                            padding: EdgeInsets.zero,
+                            child: Column(
+                              children: [
+                                if (voice.status == VoiceStatus.active)
+                                  Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom: compact ? 20 : 40,
+                                    ),
+                                    child: Wrap(
+                                      alignment: WrapAlignment.center,
+                                      spacing: 30,
+                                      runSpacing: 24,
+                                      children: [
+                                        _CallButton(
+                                          controlKey: const ValueKey(
+                                            'mute-control',
+                                          ),
+                                          label: 'Mute',
+                                          tooltip: voice.systemMuted
+                                              ? 'Muted by Android'
+                                              : voice.muted
+                                              ? 'Unmute'
+                                              : 'Mute',
+                                          icon: voice.muted
+                                              ? Icons.mic_off_outlined
+                                              : Icons.mic_none_outlined,
+                                          active: voice.muted,
+                                          onPressed:
+                                              voice.controlsBusy ||
+                                                  voice.systemMuted
+                                              ? null
+                                              : () => unawaited(
+                                                  voice.toggleMute(),
+                                                ),
+                                        ),
+                                        _CallButton(
+                                          controlKey: const ValueKey(
+                                            'speaker-control',
+                                          ),
+                                          label: 'Speaker',
+                                          tooltip: voice.speaker
+                                              ? 'Turn speaker off'
+                                              : 'Turn speaker on',
+                                          icon: Icons.volume_up_outlined,
+                                          active: voice.speaker,
+                                          onPressed: voice.controlsBusy
+                                              ? null
+                                              : () => unawaited(
+                                                  voice.toggleSpeaker(),
+                                                ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                IconButton.filled(
+                                  key: const ValueKey('end-call'),
+                                  tooltip:
+                                      call.phase == CallPhase.accepted ||
+                                          call.phase == CallPhase.connected
+                                      ? 'End call'
+                                      : 'Cancel',
+                                  onPressed:
+                                      calls.ending ||
+                                          calls.busy &&
+                                              call.phase != CallPhase.inviting
+                                      ? null
+                                      : calls.end,
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: AppTheme.endColor,
+                                    foregroundColor: Colors.white,
+                                    disabledBackgroundColor: AppTheme.endColor
+                                        .withValues(alpha: .4),
+                                    fixedSize: const Size(120, 68),
+                                    shape: const StadiumBorder(),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.call_end_rounded,
+                                    size: 34,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    );
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                      child: Flex(
+                        direction: landscape ? Axis.horizontal : Axis.vertical,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: landscape ? 1 : 6,
+                            child: _FitCallSection(child: header),
+                          ),
+                          Expanded(
+                            flex: landscape
+                                ? 1
+                                : incoming
+                                ? 4
+                                : voice.status == VoiceStatus.active &&
+                                      MediaQuery.textScalerOf(context)
+                                              .scale(13) >
+                                          20
+                                ? 5
+                                : 3,
+                            child: _FitCallSection(
+                              alignment: landscape
+                                  ? Alignment.center
+                                  : Alignment.bottomCenter,
+                              child: actions,
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -349,6 +476,25 @@ String _endText(String? reason) => switch (reason) {
   'disconnected' || 'server_shutdown' || 'timeout' => 'Connection lost',
   _ => 'Call ended',
 };
+
+/// Fits each section inside the display instead of scrolling the call controls.
+class _FitCallSection extends StatelessWidget {
+  const _FitCallSection({
+    required this.child,
+    this.alignment = Alignment.topCenter,
+  });
+  final Widget child;
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, viewport) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignment,
+      child: SizedBox(width: viewport.maxWidth, child: child),
+    ),
+  );
+}
 
 class _CallBackdrop extends StatelessWidget {
   const _CallBackdrop({required this.child});
@@ -442,14 +588,15 @@ class _RingedAvatar extends StatelessWidget {
 
 /// Swipe-up (or tap) answer track from the Figma incoming-call screen.
 class _AnswerTrack extends StatefulWidget {
-  const _AnswerTrack({required this.onAccept});
+  const _AnswerTrack({required this.onAccept, required this.height});
   final VoidCallback? onAccept;
+  final double height;
   @override
   State<_AnswerTrack> createState() => _AnswerTrackState();
 }
 
 class _AnswerTrackState extends State<_AnswerTrack> {
-  static const _travel = 150.0;
+  double get _travel => widget.height - 100;
   double _offset = 0;
 
   void _end() {
@@ -463,7 +610,7 @@ class _AnswerTrackState extends State<_AnswerTrack> {
     final enabled = widget.onAccept != null;
     return Container(
       width: 100,
-      height: 250,
+      height: widget.height,
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: .08),
         borderRadius: BorderRadius.circular(50),
@@ -471,9 +618,9 @@ class _AnswerTrackState extends State<_AnswerTrack> {
       child: Stack(
         alignment: Alignment.topCenter,
         children: [
-          for (final (i, top) in [(0, 46.0), (1, 84.0), (2, 122.0)])
+          for (final (i, top) in [(0, .18), (1, .34), (2, .49)])
             Positioned(
-              top: top,
+              top: top * widget.height,
               child: Icon(
                 Icons.keyboard_arrow_up_rounded,
                 size: 24,
@@ -484,7 +631,7 @@ class _AnswerTrackState extends State<_AnswerTrack> {
             duration: _offset == 0
                 ? const Duration(milliseconds: 180)
                 : Duration.zero,
-            top: 160 + _offset,
+            top: widget.height - 90 + _offset,
             child: GestureDetector(
               onVerticalDragUpdate: enabled
                   ? (d) => setState(
@@ -539,7 +686,7 @@ class _RoundAction extends StatelessWidget {
           backgroundColor: color,
           foregroundColor: Colors.white,
           disabledBackgroundColor: color.withValues(alpha: .4),
-          fixedSize: const Size(56, 56),
+          fixedSize: const Size(72, 72),
         ),
         icon: Icon(icon, size: 22),
       ),
@@ -558,10 +705,12 @@ class _CallButton extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.onPressed,
+    this.tooltip,
     this.active = false,
   });
   final Key controlKey;
   final String label;
+  final String? tooltip;
   final IconData icon;
   final VoidCallback? onPressed;
   final bool active;
@@ -570,6 +719,7 @@ class _CallButton extends StatelessWidget {
     final background = active
         ? Colors.white
         : Colors.white.withValues(alpha: .14);
+    final foreground = active ? AppTokens.callBottom : Colors.white;
     return SizedBox(
       width: 88,
       child: Column(
@@ -577,15 +727,16 @@ class _CallButton extends StatelessWidget {
         children: [
           IconButton.filled(
             key: controlKey,
-            tooltip: label,
+            tooltip: tooltip ?? label,
+            isSelected: active,
             onPressed: onPressed,
             style: IconButton.styleFrom(
               backgroundColor: background,
-              foregroundColor: active ? AppTokens.callBottom : Colors.white,
-              disabledBackgroundColor: background.withValues(
-                alpha: background.a * .4,
-              ),
-              disabledForegroundColor: Colors.white54,
+              foregroundColor: foreground,
+              // Native confirmation briefly disables both controls. Preserve
+              // their confirmed appearance during that wait to avoid flashing.
+              disabledBackgroundColor: background,
+              disabledForegroundColor: foreground,
               fixedSize: const Size(76, 76),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(26),

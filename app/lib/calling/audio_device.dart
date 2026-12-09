@@ -2,12 +2,49 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+class AudioSecurity {
+  const AudioSecurity({
+    required this.local,
+    required this.peer,
+    this.verified = false,
+    this.changed = false,
+  });
+  final String local, peer;
+  final bool verified, changed;
+}
+
+class CallAudioContext {
+  const CallAudioContext({
+    required this.origin,
+    required this.accountId,
+    required this.localCidn,
+    required this.peerCidn,
+    required this.incoming,
+  });
+  final String origin, accountId, localCidn, peerCidn;
+  final bool incoming;
+  Map<String, dynamic> toJson() => {
+    'origin': origin,
+    'account_id': accountId,
+    'local_cidn': localCidn,
+    'peer_cidn': peerCidn,
+    'incoming': incoming,
+  };
+}
+
 class AudioEvent {
-  const AudioEvent(this.callId, {this.packet, this.error, this.muted});
+  const AudioEvent(
+    this.callId, {
+    this.packet,
+    this.error,
+    this.muted,
+    this.security,
+  });
   final String callId;
   final Uint8List? packet;
   final String? error;
   final bool? muted;
+  final AudioSecurity? security;
 }
 
 abstract interface class AudioDevice {
@@ -18,6 +55,14 @@ abstract interface class AudioDevice {
     required int ssrc,
     required int sequence,
     required int timestamp,
+    required CallAudioContext context,
+  });
+  Future<void> transportReady(String callId);
+  Future<void> verifyPeer(
+    String callId,
+    CallAudioContext context,
+    String fingerprint, {
+    required bool replace,
   });
   Future<bool> receive(String callId, Uint8List packet);
   Future<bool> mute(String callId, bool value);
@@ -35,11 +80,38 @@ class NativeAudioDevice implements AudioDevice {
       final id = args['call_id'] as String;
       if (call.method == 'packet' && args['value'] is Uint8List) {
         final packet = args['value'] as Uint8List;
-        if (packet.length == 172) _events.add(AudioEvent(id, packet: packet));
+        if (packet.isNotEmpty && packet.length <= 18432) {
+          _events.add(AudioEvent(id, packet: packet));
+        }
+      } else if ((call.method == 'security' || call.method == 'keyChanged') &&
+          args['value'] is Map) {
+        final value = args['value'] as Map;
+        final local = value['local'], peer = value['peer'];
+        if (local is String &&
+            peer is String &&
+            RegExp(r'^[0-9a-f]{64}$').hasMatch(local) &&
+            RegExp(r'^[0-9a-f]{64}$').hasMatch(peer)) {
+          _events.add(
+            AudioEvent(
+              id,
+              security: AudioSecurity(
+                local: local,
+                peer: peer,
+                verified: value['verified'] == true,
+                changed: call.method == 'keyChanged',
+              ),
+            ),
+          );
+        }
       } else if (call.method == 'mute' && args['value'] is bool) {
         _events.add(AudioEvent(id, muted: args['value'] as bool));
       } else if (call.method == 'error') {
-        _events.add(AudioEvent(id, error: 'interrupted'));
+        _events.add(
+          AudioEvent(
+            id,
+            error: args['value'] == 'security' ? 'security' : 'interrupted',
+          ),
+        );
       }
     });
   }
@@ -56,14 +128,36 @@ class NativeAudioDevice implements AudioDevice {
     required int ssrc,
     required int sequence,
     required int timestamp,
+    required CallAudioContext context,
   }) async =>
       await _channel.invokeMethod<bool>('start', {
         'call_id': callId,
         'ssrc': ssrc,
         'sequence': sequence,
         'timestamp': timestamp,
+        ...context.toJson(),
       }) ??
       false;
+  @override
+  Future<void> transportReady(String callId) async {
+    await _channel.invokeMethod<bool>('mediaReady', {'call_id': callId});
+  }
+
+  @override
+  Future<void> verifyPeer(
+    String callId,
+    CallAudioContext context,
+    String fingerprint, {
+    required bool replace,
+  }) async {
+    await _channel.invokeMethod<bool>('verifyPeer', {
+      'call_id': callId,
+      ...context.toJson(),
+      'fingerprint': fingerprint,
+      'replace': replace,
+    });
+  }
+
   @override
   Future<bool> receive(String callId, Uint8List packet) async =>
       await _channel.invokeMethod<bool>('receive', {

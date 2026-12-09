@@ -26,7 +26,7 @@ export ANDROID_HOME := $(ROOT_DIR)/.tools/android-sdk
 endif
 endif
 
-.PHONY: help deps run apk release build check app-check android-check device-qa format app-format native-build native-test native-check native-format native-format-check
+.PHONY: help deps run apk release build check app-check android-check privacy-device-test device-qa format app-format native-build native-test native-check native-format native-format-check
 
 help:
 	@echo 'Run these commands from the connect-client root:'
@@ -38,6 +38,7 @@ help:
 	@echo '  make check         Check and test Flutter and native code'
 	@echo '  make app-check     Check Dart formatting, analyze and run widget tests'
 	@echo '  make android-check Run Android unit tests and app lint'
+	@echo '  make privacy-device-test  Test endpoint TLS/Keystore/Opus in Connect QA (no account or microphone)'
 	@echo '  make device-qa     Live QA on an isolated Android install (creates a QA account)'
 	@echo '  make format        Format Dart and C++ source'
 	@echo '  make native-build  Build the portable C++ library'
@@ -71,6 +72,9 @@ app-check: deps
 android-check: deps
 	cd app/android && ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g'
 
+privacy-device-test: deps
+	cd app/android && ./gradlew :app:connectedDebugAndroidTest -PconnectQa=true --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g'
+
 device-qa: deps
 	python3 scripts/device_qa.py --flutter "$(FLUTTER)" --adb "$(ADB)" --device "$(DEVICE)" --api "$(API_BASE_URL)"
 
@@ -86,7 +90,7 @@ native-build:
 	cmake --build "$(NATIVE_BUILD_DIR)" --parallel
 
 native-test: native-build
-	ctest --test-dir "$(NATIVE_BUILD_DIR)" --output-on-failure
+	ctest --test-dir "$(NATIVE_BUILD_DIR)" --output-on-failure -R '^rtc_'
 
 native-format:
 	"$(CLANG_FORMAT)" -style=file:native/.clang-format -i $(CPP_FILES)

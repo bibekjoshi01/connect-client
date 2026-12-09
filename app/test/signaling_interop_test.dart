@@ -163,6 +163,7 @@ void main() {
       final audioB = FakeAudioDevice(generate: true, payload: 0x4e);
       late MediaConnection callerMedia;
       final voiceA = VoiceController(
+        origin: 'https://connect.test',
         calls: a,
         audio: audioA,
         session: () => caller,
@@ -170,6 +171,7 @@ void main() {
             callerMedia = await MediaTransport(origin).connect(token, id),
       );
       final voiceB = VoiceController(
+        origin: 'https://connect.test',
         calls: b,
         audio: audioB,
         session: () => callee,

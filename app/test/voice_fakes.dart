@@ -28,6 +28,9 @@ class FakeAudioDevice implements AudioDevice {
   final int payload;
   final source = StreamController<AudioEvent>.broadcast(sync: true);
   bool allowed = true, muted = false, speakerOn = false;
+  bool autoSecurity = true;
+  int verifications = 0;
+  CallAudioContext? lastContext;
   String? current;
   int starts = 0;
   final stopped = <String>[];
@@ -46,7 +49,9 @@ class FakeAudioDevice implements AudioDevice {
     required int ssrc,
     required int sequence,
     required int timestamp,
+    required CallAudioContext context,
   }) async {
+    lastContext = context;
     starts++;
     current = callId;
     if (startResult != null) return startResult!.future;
@@ -70,6 +75,27 @@ class FakeAudioDevice implements AudioDevice {
       });
     }
     return false;
+  }
+
+  @override
+  Future<void> transportReady(String callId) async {
+    if (!autoSecurity) return;
+    source.add(
+      AudioEvent(
+        callId,
+        security: AudioSecurity(local: 'a' * 64, peer: 'b' * 64),
+      ),
+    );
+  }
+
+  @override
+  Future<void> verifyPeer(
+    String callId,
+    CallAudioContext context,
+    String fingerprint, {
+    required bool replace,
+  }) async {
+    verifications++;
   }
 
   @override
@@ -134,6 +160,7 @@ VoiceController fixtureVoice(
   FakeAudioDevice? audio,
   FakeMediaConnection? media,
 }) => VoiceController(
+  origin: 'https://connect.test',
   calls: calls,
   audio: audio ?? FakeAudioDevice(),
   session: session,

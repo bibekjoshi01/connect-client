@@ -270,7 +270,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _row(
               Icons.shield_outlined,
               'Privacy & Device',
-              () => _open(const PrivacyScreen()),
+              () => _open(PrivacyScreen(auth: widget.auth)),
             ),
           ],
         ),

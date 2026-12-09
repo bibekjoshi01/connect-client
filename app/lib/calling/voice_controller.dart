@@ -19,6 +19,7 @@ class VoiceController extends ChangeNotifier {
     required this.audio,
     required this.connect,
     required this.session,
+    required this.origin,
     this.setupTimeout = const Duration(seconds: 12),
     this.resumeTimeout = const Duration(seconds: 8),
   }) {
@@ -28,6 +29,10 @@ class VoiceController extends ChangeNotifier {
   final AudioDevice audio;
   final MediaConnector connect;
   final AccountSession? Function() session;
+  final String origin;
+  AudioSecurity? security;
+  CallAudioContext? _securityContext;
+  String? _securityCall;
   final Duration setupTimeout, resumeTimeout;
   VoiceStatus status = VoiceStatus.idle;
   String? message;
@@ -131,6 +136,13 @@ class VoiceController extends ChangeNotifier {
     if (_disposed) return;
     final call = calls.call;
     final current = session();
+    if (current == null ||
+        call == null ||
+        (!call.ended && call.id != _securityCall)) {
+      security = null;
+      _securityContext = null;
+      _securityCall = call?.id;
+    }
     if (call == null || call.ended || calls.ending) {
       _consentId = _outgoingConsent = _consentToken = null;
     } else if (call.phase == CallPhase.ringing) {
@@ -178,6 +190,7 @@ class VoiceController extends ChangeNotifier {
     _id = call.id;
     final epoch = _epoch;
     if (_durationCall != call.id) {
+      security = null;
       _durationCall = call.id;
       _duration.reset();
       _everActive = false;
@@ -197,6 +210,15 @@ class VoiceController extends ChangeNotifier {
   Future<void> _start(String id, String token, int epoch) async {
     var captureReady = false;
     try {
+      final account = session()!;
+      final call = calls.call!;
+      _securityContext = CallAudioContext(
+        origin: origin,
+        accountId: account.profile.accountId,
+        localCidn: account.profile.cidn,
+        peerCidn: call.peerCidn,
+        incoming: call.incoming,
+      );
       final allowed = await _allowMicrophone();
       if (!_current(epoch)) return;
       if (!allowed) {
@@ -207,7 +229,17 @@ class VoiceController extends ChangeNotifier {
         (event) {
           if (!_current(epoch) || event.callId != id) return;
           if (event.error != null) {
-            _fail('interrupted');
+            _fail(event.error == 'security' ? 'security' : 'interrupted');
+            return;
+          }
+          if (event.security != null) {
+            security = event.security;
+            if (security!.changed) {
+              _fail('key_changed');
+            } else {
+              _refresh();
+              _emit();
+            }
             return;
           }
           if (event.muted != null) {
@@ -220,7 +252,10 @@ class VoiceController extends ChangeNotifier {
             _fail('audio');
             return;
           }
-          if (_out.length == 6) _out.removeFirst();
+          if (_out.length >= 16) {
+            _fail('network');
+            return;
+          }
           _out.add(packet);
           unawaited(_send(epoch));
         },
@@ -235,6 +270,7 @@ class VoiceController extends ChangeNotifier {
             ssrc: random.nextInt(0xffffffff) + 1,
             sequence: random.nextInt(65536),
             timestamp: random.nextInt(0x100000000),
+            context: _securityContext!,
           )
           .timeout(const Duration(seconds: 5));
       if (!_current(epoch)) {
@@ -268,6 +304,11 @@ class VoiceController extends ChangeNotifier {
               return;
             }
             _ready = true;
+            unawaited(
+              audio.transportReady(id).catchError((Object _) {
+                if (_current(epoch)) _fail('security');
+              }),
+            );
             _lastPacket = DateTime.now();
             _watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
               if (_current(epoch) &&
@@ -285,8 +326,10 @@ class VoiceController extends ChangeNotifier {
             _fail('network');
             return;
           }
-          _lastPacket = DateTime.now();
-          if (_in.length == 6) _in.removeFirst();
+          if (_in.length >= 16) {
+            _fail('network');
+            return;
+          }
           _in.add(event.packet!);
           unawaited(_play(epoch));
         },
@@ -333,6 +376,7 @@ class VoiceController extends ChangeNotifier {
             .timeout(const Duration(seconds: 2));
         if (!_current(epoch)) return;
         if (accepted) {
+          _lastPacket = DateTime.now();
           _received = true;
           _refresh();
         }
@@ -349,6 +393,8 @@ class VoiceController extends ChangeNotifier {
     final active =
         _ready &&
         _received &&
+        security != null &&
+        !security!.changed &&
         !calls.recovering &&
         calls.call?.phase == CallPhase.connected;
     final next = active
@@ -376,10 +422,41 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
+  Future<void> verifyPeer(AudioSecurity expected) async {
+    final identity = security, context = _securityContext, id = calls.call?.id;
+    if (!identical(identity, expected)) {
+      throw StateError('Call identity changed during verification');
+    }
+    if (identity == null || context == null || id == null || controlsBusy) {
+      throw StateError('Peer verification is unavailable');
+    }
+    controlsBusy = true;
+    _emit();
+    try {
+      await audio.verifyPeer(
+        id,
+        context,
+        identity.peer,
+        replace: identity.changed,
+      );
+      if (!_disposed && identical(security, identity)) {
+        security = AudioSecurity(
+          local: identity.local,
+          peer: identity.peer,
+          verified: true,
+          changed: identity.changed,
+        );
+      }
+    } finally {
+      controlsBusy = false;
+      _emit();
+    }
+  }
+
   void systemMute(bool value) {
     if (!_disposed && systemMuted != value) {
       systemMuted = value;
-      if (value) _out.clear();
+      // Already encrypted TLS bytes must remain ordered, including across mute.
       _emit();
     }
   }
@@ -394,7 +471,7 @@ class VoiceController extends ChangeNotifier {
       if (await audio.mute(id, value).timeout(const Duration(seconds: 2)) &&
           _current(epoch)) {
         _localMuted = value;
-        if (value) _out.clear();
+        // Already encrypted TLS bytes must remain ordered, including across mute.
       }
     } catch (_) {
       if (_current(epoch)) _fail('audio');
@@ -536,6 +613,7 @@ class VoiceController extends ChangeNotifier {
     _out.clear();
     _in.clear();
     _ready = _received = _sending = _playing = false;
+    if (_resuming) security = null;
     _localMuted = systemMuted = speaker = controlsBusy = false;
     if (status != VoiceStatus.failed) {
       status = _resuming ? VoiceStatus.reconnecting : VoiceStatus.idle;
@@ -550,6 +628,8 @@ class VoiceController extends ChangeNotifier {
       'permission' => 'Microphone permission is required for voice calls.',
       'interrupted' => 'Audio was interrupted. Please call again.',
       'network' => 'The voice connection was lost. Please call again.',
+      'key_changed' => 'This person’s security key changed. Verify their fingerprint before calling again.',
+      'security' => 'The secure connection could not be verified. No unencrypted fallback was used.',
       _ =>
         'Voice audio could not start. Check microphone access and try again.',
     };

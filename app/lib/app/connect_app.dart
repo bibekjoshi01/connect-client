@@ -81,6 +81,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     _voice =
         widget.voice ??
         VoiceController(
+          origin: _auth.api.origin,
           calls: _calls,
           audio: NativeAudioDevice(),
           connect: MediaTransport(_auth.api.baseUrl).connect,

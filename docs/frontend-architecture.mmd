@@ -24,8 +24,8 @@ flowchart TB
   end
   subgraph Android[Android native host and portable audio]
     Bridge[Platform channels: encoded packets and commands]
-    Host[Kotlin: Telecom / ongoing-call service / AudioRecord and AudioTrack]
-    Native[C++20: PCMU codec / constrained RTP / jitter buffer / PLC]
+    Host[Kotlin: Keystore / endpoint TLS / Telecom / AudioRecord and AudioTrack]
+    Native[C++20: 48 kHz Opus CBR / RTP / jitter buffer / PLC]
     Push[IncomingPushService: notification and presentation receipt]
     Voice <--> Bridge
     Bridge <--> Host
@@ -33,18 +33,19 @@ flowchart TB
     Push -. nonce-bound notification handoff .-> Host
   end
   subgraph Backend[Backend boundary]
-    API[Nginx and Go API: accounts / signaling / trusted media relay]
+    API[Nginx and Go API: accounts / signaling / opaque media relay]
     PG[(PostgreSQL: accounts / sessions / push registrations)]
     API --> PG
   end
   Auth <-->|HTTPS account API| API
   Calls <-->|WSS signaling| API
-  Voice <-->|Separate WSS media: 172-byte RTP/PCMU frames| API
+  Voice <-->|Separate WSS: endpoint TLS ciphertext| API
   API -. expiring high-priority hint .-> FCM[Firebase FCM]
   FCM -. data message .-> Push
   Push -. call-scoped HTTPS presentation receipt .-> API
 
-  %% Media is TLS-protected on each leg, not end-to-end encrypted.
+  %% Inner endpoint TLS provides E2EE; outer WSS remains transport protection.
+  %% First-use identity is TOFU until fingerprints are independently compared.
   %% PCM stays native; contacts and recent-call records stay on this phone.
   %% Incoming push alone does not start Flutter, accept a call or capture audio.
   %% Deployment topology is from source/runbooks, not a live production audit.
