@@ -6,6 +6,8 @@ API_BASE_URL ?= https://connect.bibekjoshi01.com.np
 ADB ?= $(if $(ANDROID_HOME),$(ANDROID_HOME)/platform-tools/adb,adb)
 CLANG_FORMAT ?= clang-format
 ROOT_DIR := $(CURDIR)
+# Avoid broken incremental installs and Flutter's uninstall-on-failure retry.
+export ADB_INSTALL_DEFAULT_INCREMENTAL := false
 NATIVE_BUILD_DIR := $(ROOT_DIR)/.build/native
 CPP_FILES := $(shell find native/include native/src native/tests -type f \( -name '*.cpp' -o -name '*.hpp' \))
 

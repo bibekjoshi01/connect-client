@@ -38,6 +38,10 @@ make apk
 make run API_BASE_URL=https://your-server.example
 ```
 
+Make commands disable ADB incremental installation and use standard APK
+installation, avoiding `INSTALL_PARSE_FAILED_NOT_APK` on affected phones.
+`make run` still supports hot reload with `r` and hot restart with `R`.
+
 The debug APK is `app/build/app/outputs/flutter-apk/app-debug.apk`.
 For incoming push, follow the release configuration below. Debug builds without
 Firebase still support calls while the receiving app is open.
@@ -80,7 +84,7 @@ Makefile             All development commands
 
 1. Run `make run`, create an account, and privately save the ten recovery codes.
 2. Restart the app: it should restore the session and show the same CIDN.
-3. In Home, tap your profile card, rename the username; the CIDN must stay unchanged.
+3. In Settings, tap your profile card, rename the username; the CIDN must stay unchanged.
 4. Log in on a second device. The first signs out on resume, its next account
    request, or the next foreground check (every 30 seconds while online).
 5. Test password changes, code replacement, logout and code-only recovery.
@@ -117,8 +121,8 @@ Minimum Android version is **8.0 / API 26**. Register package
 Download the Android `google-services.json` to
 `app/android/app/google-services.json`. The build generates Firebase resources from
 that file; no server service-account key belongs in the app. Configure the server's
-FCM credentials using its deployment guide, then open Home → Notifications &
-sounds on each phone and allow notifications/full-screen alerts as appropriate.
+FCM credentials using its deployment guide, then open Settings → Notifications &
+Sounds on each phone and allow notifications/full-screen alerts as appropriate.
 
 Create a signing key once; keep it and its passwords in your private backup:
 
@@ -153,10 +157,9 @@ Android Force stop blocks FCM until the app is opened again. Battery restriction
 Do Not Disturb and notification settings can silence incoming calls. Google Play
 publishing, if chosen, also requires its own policy and signing setup.
 
-Incoming call setup is shown in Home → Notifications & sounds. A device is
-ready only after its address has been registered with the backend; temporary
-registration failures retry with bounded backoff and provide a Retry action.
-Delivery diagnostics show fixed local counters only, never account or device tokens.
+Settings → Notifications & Sounds provides call notification, lock-screen alert
+and ringtone/vibration controls through Android settings. Incoming-call registration
+retries temporary failures with bounded backoff; a failed setup shows a Retry action.
 
 Outgoing calls show **Calling** until the recipient confirms its notification,
 then **Ringing** with ringback. Deploy the updated backend before installing this

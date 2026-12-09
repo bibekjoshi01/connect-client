@@ -23,6 +23,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/Inter-LICENSE.txt
+    - assets/images/connect_logo.png
   fonts:
     - family: Inter
       fonts:

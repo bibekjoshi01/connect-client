@@ -10,8 +10,8 @@ import 'settings_pages.dart';
 import '../auth/auth_controller.dart';
 import 'auth_screen.dart';
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({
     super.key,
     required this.username,
     required this.cidn,
@@ -32,10 +32,10 @@ class HomeScreen extends StatefulWidget {
 
   final CallPlatform platform;
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _SettingsScreenState extends State<SettingsScreen> {
   String get _appearance => switch (widget.themeMode) {
     ThemeMode.system => 'System',
     ThemeMode.light => 'Light',
@@ -157,14 +157,7 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 0, 20),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text('Home', style: theme.textTheme.headlineMedium),
-              ),
-              PersonAvatar(widget.username, radius: 18),
-            ],
-          ),
+          child: Text('Settings', style: theme.textTheme.headlineMedium),
         ),
         SurfaceCard(
           padding: EdgeInsets.zero,
@@ -290,12 +283,12 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             _row(
               Icons.notifications_none_rounded,
-              'Notifications & sounds',
+              'Notifications & Sounds',
               () => _open(PreferencesScreen(platform: widget.platform)),
             ),
             _row(
               Icons.shield_outlined,
-              'Privacy & device',
+              'Privacy & Device',
               () => _open(const PrivacyScreen()),
             ),
           ],
@@ -305,7 +298,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             _row(
               Icons.lock_outline_rounded,
-              'Change password',
+              'Change Password',
               () => _open(
                 AccountFormScreen(
                   auth: widget.auth,
@@ -315,7 +308,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             _row(
               Icons.key_outlined,
-              'Replace recovery codes',
+              'Replace Recovery Codes',
               () => _open(
                 AccountFormScreen(
                   auth: widget.auth,
@@ -325,7 +318,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             _row(
               Icons.help_outline_rounded,
-              'Help & feedback',
+              'Help & Feedback',
               () => _open(const HelpScreen()),
             ),
           ],
@@ -340,7 +333,7 @@ class _HomeScreenState extends State<HomeScreen> {
               height: 50,
               child: Center(
                 child: Text(
-                  'Sign out',
+                  'Sign Out',
                   style: theme.textTheme.bodyLarge?.copyWith(
                     color: widget.auth.busy
                         ? colors.error.withValues(alpha: .4)

@@ -58,7 +58,7 @@ class WelcomeScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 30),
                     Text(
-                      'Calls,\nbeautifully simple.',
+                      'Connect Securely',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.headlineLarge?.copyWith(
                         height: 1.2,
@@ -69,7 +69,7 @@ class WelcomeScreen extends StatelessWidget {
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 16),
                       child: SupportingText(
-                        'Your CIDN, your people and clear calls — all in one quiet place.',
+                        'Encrypted Calls. Familiar Voices.',
                         center: true,
                       ),
                     ),
@@ -78,7 +78,7 @@ class WelcomeScreen extends StatelessWidget {
                     FilledButton(
                       key: const ValueKey('get-started'),
                       onPressed: onStart,
-                      child: const Text('Create account'),
+                      child: const Text('Create Account'),
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton(
@@ -87,7 +87,7 @@ class WelcomeScreen extends StatelessWidget {
                       style: OutlinedButton.styleFrom(
                         side: BorderSide(color: colors.outlineVariant),
                       ),
-                      child: const Text('I already have an account'),
+                      child: const Text('I Already Have an Account'),
                     ),
                     const SizedBox(height: 4),
                     TextButton(
@@ -96,7 +96,7 @@ class WelcomeScreen extends StatelessWidget {
                         foregroundColor: colors.onSurfaceVariant,
                         textStyle: theme.textTheme.bodySmall,
                       ),
-                      child: const Text('Forgot CIDN or password?'),
+                      child: const Text('Forgot CIDN or Password?'),
                     ),
                   ],
                 ),

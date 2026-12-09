@@ -74,12 +74,18 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
     AccountAction.password,
   ].contains(widget.action);
   String get _title => switch (widget.action) {
-    AccountAction.login => 'Log in',
-    AccountAction.register => 'Create account',
-    AccountAction.recover => 'Recover account',
+    AccountAction.login => 'Log In',
+    AccountAction.register => 'Create Account',
+    AccountAction.recover => 'Recover Account',
     AccountAction.rename => 'Edit Username',
     AccountAction.password => 'Change Password',
     AccountAction.codes => 'Replace Recovery Codes',
+  };
+  String get _submitLabel => switch (widget.action) {
+    AccountAction.rename => 'Save Changes',
+    AccountAction.password => 'Update Password',
+    AccountAction.codes => 'Generate New Codes',
+    _ => _title,
   };
 
   @override
@@ -157,17 +163,19 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
           ),
           body: SafeArea(
             child: PageContent(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
               children: [
-                PageHeading(
-                  _title,
-                  subtitle: switch (widget.action) {
-                    AccountAction.login => 'Use your permanent 10-digit CIDN and password. Logging in signs out your other device.',
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  child: SupportingText(switch (widget.action) {
+                    AccountAction.login =>
+                      'Logging In signs out your other device.',
                     AccountAction.register => 'Choose a username and password. Connect will assign your permanent 10-digit CIDN.',
                     AccountAction.recover => 'Forgot your CIDN or password? Use one recovery code. All previous codes and sessions will be replaced.',
                     AccountAction.rename => 'Your CIDN stays the same. Your old username will become available.',
                     AccountAction.password => 'This signs out every device. Your recovery codes stay valid.',
                     AccountAction.codes => 'Your current password is required. All old recovery codes become invalid immediately.',
-                  },
+                  }),
                 ),
                 if (widget.auth.message != null && widget.onAction != null) ...[
                   Text(
@@ -201,7 +209,8 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                             ),
                             validator: usernameError,
                           ),
-                          const SizedBox(height: 16),
+                          if (widget.action != AccountAction.rename)
+                            const SizedBox(height: 16),
                         ],
                         if (widget.action == AccountAction.login) ...[
                           TextFormField(
@@ -241,7 +250,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                             obscureText: true,
                             decoration: textFieldDecoration(
                               context,
-                              label: 'Recovery code',
+                              label: 'Recovery Code',
                               hint: 'One of your saved codes',
                             ),
                             validator: recoveryCodeError,
@@ -259,7 +268,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                             enabled: !busy,
                             label: widget.action == AccountAction.login
                                 ? 'Password'
-                                : 'Current password',
+                                : 'Current Password',
                             validator: currentPasswordError,
                             showHint: widget.action != AccountAction.password,
                           ),
@@ -272,18 +281,18 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                             enabled: !busy,
                             label: widget.action == AccountAction.register
                                 ? 'Password'
-                                : 'New password',
+                                : 'New Password',
                             isNew: true,
                             validator: newPasswordError,
-                            showHint: widget.action != AccountAction.password,
+                            showHint: false,
                           ),
                           const SizedBox(height: 16),
                           PasswordField(
                             fieldKey: const ValueKey('confirm-password-field'),
                             controller: _confirm,
                             enabled: !busy,
-                            label: 'Confirm password',
-                            showHint: widget.action != AccountAction.password,
+                            label: 'Confirm Password',
+                            showHint: false,
                             isNew: true,
                             validator: (value) =>
                                 value == _newPassword.text && value!.isNotEmpty
@@ -313,7 +322,9 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                       ),
                     ),
                   ),
-                const SizedBox(height: 24),
+                SizedBox(
+                  height: widget.action == AccountAction.rename ? 12 : 24,
+                ),
                 FilledButton(
                   key: const ValueKey('submit-account'),
                   onPressed: busy ? null : _submit,
@@ -323,7 +334,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                           height: 22,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Text(_title),
+                      : Text(_submitLabel),
                 ),
                 if (widget.onAction != null) ...[
                   const SizedBox(height: 12),
@@ -337,8 +348,8 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                           ),
                     child: Text(
                       widget.action == AccountAction.login
-                          ? 'Create an account'
-                          : 'Back to login',
+                          ? 'Create an Account'
+                          : 'Back to Log In',
                     ),
                   ),
                   if (widget.action != AccountAction.recover)
@@ -346,7 +357,7 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                       onPressed: busy
                           ? null
                           : () => widget.onAction!(AccountAction.recover),
-                      child: const Text('Forgot CIDN or password?'),
+                      child: const Text('Forgot CIDN or Password?'),
                     ),
                 ],
               ],
@@ -407,7 +418,7 @@ class _PasswordFieldState extends State<PasswordField> {
               : 'Your password',
         ).copyWith(
           suffixIcon: IconButton(
-            tooltip: _hidden ? 'Show password' : 'Hide password',
+            tooltip: _hidden ? 'Show Password' : 'Hide Password',
             onPressed: widget.enabled
                 ? () => setState(() => _hidden = !_hidden)
                 : null,

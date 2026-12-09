@@ -14,7 +14,7 @@ import '../screens/call_screen.dart';
 import '../contacts/contacts.dart';
 import '../screens/contacts_screen.dart';
 import '../screens/new_call_screen.dart';
-import '../screens/home_screen.dart';
+import '../screens/settings_screen.dart';
 import '../screens/recents_screen.dart';
 import '../recents/recents.dart';
 import '../auth/auth_api.dart';
@@ -403,8 +403,8 @@ class _AppHome extends StatefulWidget {
 }
 
 class _AppHomeState extends State<_AppHome> {
-  // Tab order: Keypad 0, Recents 1, Contacts 2, Home 3.
-  static const _keypad = 0, _contactsPage = 2, _homePage = 3;
+  // Tab order: Keypad 0, Recents 1, Contacts 2, Settings 3.
+  static const _keypad = 0, _contactsPage = 2, _settingsPage = 3;
   bool _needsNotifications = false;
   int _selectedPage = _keypad;
 
@@ -553,18 +553,16 @@ class _AppHomeState extends State<_AppHome> {
                   RecentsScreen(
                     recents: widget.recents,
                     contacts: widget.contacts,
-                    username: widget.username,
                     onCall: _dial,
-                    onAvatar: () => _select(_homePage),
                   ),
                   ContactsScreen(
                     contacts: widget.contacts,
                     recents: widget.recents,
                     username: widget.username,
                     onCall: _dial,
-                    onAvatar: () => _select(_homePage),
+                    onAvatar: () => _select(_settingsPage),
                   ),
-                  HomeScreen(
+                  SettingsScreen(
                     username: widget.username,
                     cidn: widget.cidn,
                     auth: widget.auth,
@@ -602,8 +600,8 @@ class _AppHomeState extends State<_AppHome> {
               label: 'Contacts',
             ),
             NavigationDestination(
-              icon: Icon(Icons.home_outlined, key: ValueKey('home-tab')),
-              label: 'Home',
+              icon: Icon(Icons.settings_outlined, key: ValueKey('home-tab')),
+              label: 'Settings',
             ),
           ],
         ),

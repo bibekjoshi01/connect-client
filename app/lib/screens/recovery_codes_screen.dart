@@ -25,15 +25,16 @@ class _RecoveryCodesScreenState extends State<RecoveryCodesScreen> {
     child: Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: const Text('Save recovery codes'),
+        title: const Text('Save Recovery Codes'),
       ),
       body: SafeArea(
         child: PageContent(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
           children: [
-            const PageHeading(
-              'Keep these somewhere safe',
-              subtitle: 'These codes can recover both your CIDN and password. Anyone with a code can take over your account. They cannot be shown again.',
+            const SupportingText(
+              'Keep these codes somewhere safe. They can recover both your CIDN and password. Anyone with a code can take over your account. They cannot be shown again.',
             ),
+            const SizedBox(height: 14),
             const SectionLabel('Your permanent CIDN'),
             SelectableText(
               formatCidn(widget.bundle.cidn),

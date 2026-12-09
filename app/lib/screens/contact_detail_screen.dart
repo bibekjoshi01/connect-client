@@ -110,22 +110,6 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
             icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 22),
             onPressed: () => Navigator.maybePop(context),
           ),
-          actions: [
-            PopupMenuButton<String>(
-              key: const ValueKey('contact-menu'),
-              tooltip: 'More options',
-              icon: const Icon(Icons.more_vert_rounded),
-              enabled: _ready,
-              onSelected: (value) => value == 'edit'
-                  ? editContact(context, widget.contacts, contact: contact)
-                  : _delete(),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'edit', child: Text('Edit contact')),
-                PopupMenuItem(value: 'delete', child: Text('Delete contact')),
-              ],
-            ),
-            const SizedBox(width: 6),
-          ],
         ),
         body: SafeArea(
           top: false,
@@ -195,7 +179,6 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                   ),
                   title: Text(formatCidn(contact.cidn)),
                   subtitle: const Text('CIDN'),
-                  onTap: _call,
                   trailing: IconButton(
                     tooltip: 'Copy CIDN',
                     color: colors.primary,
@@ -212,7 +195,7 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Recent calls',
+                        'Recent Calls',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                           fontWeight: FontWeight.w500,
@@ -262,16 +245,6 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                 indent: 58,
                 children: [
                   ListTile(
-                    minTileHeight: 52,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                    leading: Icon(
-                      Icons.copy_rounded,
-                      color: colors.onSurfaceVariant,
-                    ),
-                    title: const Text('Copy CIDN'),
-                    onTap: _copy,
-                  ),
-                  ListTile(
                     key: const ValueKey('delete-contact'),
                     minTileHeight: 52,
                     enabled: _ready,
@@ -279,7 +252,7 @@ class _ContactDetailScreenState extends State<ContactDetailScreen> {
                     iconColor: colors.error,
                     textColor: colors.error,
                     leading: const Icon(Icons.delete_outline_rounded),
-                    title: const Text('Delete contact'),
+                    title: const Text('Delete Contact'),
                     onTap: _delete,
                   ),
                 ],

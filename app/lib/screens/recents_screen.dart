@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../contacts/contacts.dart';
 import '../recents/recents.dart';
@@ -7,25 +7,19 @@ import '../ui/components.dart';
 import 'contact_detail_screen.dart';
 import 'contacts_screen.dart';
 
-enum _Filter { all, missed, contacts }
+enum _Filter { all, missed }
 
-/// Call history laid out after the Human Interface Guidelines: a large title
-/// that collapses on scroll, a search field, a segmented filter and inset
-/// grouped rows with 44pt targets.
+/// Local call history with search, All/Missed filters and grouped rows.
 class RecentsScreen extends StatefulWidget {
   const RecentsScreen({
     super.key,
     required this.recents,
     required this.contacts,
-    required this.username,
     required this.onCall,
-    this.onAvatar,
   });
   final RecentsController recents;
   final ContactsController contacts;
-  final String username;
   final ValueChanged<String> onCall;
-  final VoidCallback? onAvatar;
 
   @override
   State<RecentsScreen> createState() => _RecentsScreenState();
@@ -65,31 +59,25 @@ class _RecentsScreenState extends State<RecentsScreen> {
   }
 
   ({IconData icon, String title, String? body}) _emptyState(String query) {
-    if (widget.recents.records.isEmpty) {
-      return (
-        icon: Icons.history_rounded,
-        title: 'No recent calls',
-        body: 'Calls you make and receive on this phone appear here.',
-      );
-    }
     if (query.isNotEmpty) {
       return (
         icon: Icons.search_rounded,
-        title: 'No results for â€œ${_search.text.trim()}â€',
-        body: 'Check the spelling or search by CIDN.',
+        title: 'No Results',
+        body: 'Try a different name or CIDN.',
       );
     }
-    return _filter == _Filter.missed
-        ? (
-            icon: Icons.phone_missed_rounded,
-            title: 'No missed calls',
-            body: null,
-          )
-        : (
-            icon: Icons.person_outline_rounded,
-            title: 'No calls with contacts',
-            body: 'Calls with people youâ€™ve saved appear here.',
-          );
+    if (_filter == _Filter.missed) {
+      return (
+        icon: Icons.phone_missed_rounded,
+        title: 'No Missed Calls',
+        body: null,
+      );
+    }
+    return (
+      icon: Icons.history_rounded,
+      title: 'No Recent Calls',
+      body: 'Calls you make and receive on this phone appear here.',
+    );
   }
 
   @override
@@ -100,10 +88,6 @@ class _RecentsScreenState extends State<RecentsScreen> {
       final digits = unformatCidn(query);
       final visible = widget.recents.records.where((record) {
         if (_filter == _Filter.missed && !record.missed) return false;
-        if (_filter == _Filter.contacts &&
-            widget.contacts.nameFor(record.cidn) == null) {
-          return false;
-        }
         if (query.isEmpty) return true;
         return _title(record).toLowerCase().contains(query) ||
             record.username.toLowerCase().contains(query) ||
@@ -116,11 +100,15 @@ class _RecentsScreenState extends State<RecentsScreen> {
       return CustomScrollView(
         key: const ValueKey('recents-list'),
         slivers: [
-          _LargeTitleBar(
-            title: 'Recents',
-            trailing: _AccountButton(
-              name: widget.username,
-              onTap: widget.onAvatar,
+          SliverAppBar(
+            primary: false,
+            pinned: true,
+            automaticallyImplyLeading: false,
+            centerTitle: false,
+            titleSpacing: 20,
+            title: Text(
+              'Recents',
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
           ),
           SliverPadding(
@@ -220,118 +208,6 @@ String _dayLabel(DateTime at) {
 String _clock(DateTime at) =>
     formatCallTime(at, now: DateTime(at.year, at.month, at.day, 23, 59));
 
-/// Large title that hands over to a centred inline title, with a hairline,
-/// once the content scrolls beneath the bar.
-class _LargeTitleBar extends StatelessWidget {
-  const _LargeTitleBar({required this.title, required this.trailing});
-  final String title;
-  final Widget trailing;
-
-  static const _bar = 52.0, _large = 48.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return SliverAppBar(
-      primary: false,
-      pinned: true,
-      automaticallyImplyLeading: false,
-      toolbarHeight: _bar,
-      collapsedHeight: _bar,
-      expandedHeight: _bar + _large,
-      backgroundColor: colors.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      actions: [trailing, const SizedBox(width: 8)],
-      flexibleSpace: LayoutBuilder(
-        builder: (context, box) {
-          final open = ((box.maxHeight - _bar) / _large).clamp(0.0, 1.0);
-          final inline = ((0.4 - open) / 0.4).clamp(0.0, 1.0);
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Positioned(
-                left: 20,
-                right: 20,
-                bottom: 4,
-                child: Opacity(
-                  opacity: open,
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.headlineLarge?.copyWith(
-                        fontSize: 34,
-                        height: 41 / 34,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 0,
-                left: 72,
-                right: 72,
-                height: _bar,
-                child: ExcludeSemantics(
-                  child: Opacity(
-                    opacity: inline,
-                    child: Center(
-                      child: Text(
-                        title,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 0.5,
-                child: ColoredBox(
-                  color: colors.outlineVariant.withValues(alpha: inline),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _AccountButton extends StatelessWidget {
-  const _AccountButton({required this.name, required this.onTap});
-  final String name;
-  final VoidCallback? onTap;
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: onTap != null,
-    label: 'Account',
-    child: InkResponse(
-      onTap: onTap,
-      radius: 22,
-      child: SizedBox.square(
-        dimension: 44,
-        child: Center(
-          child: ExcludeSemantics(child: PersonAvatar(name, radius: 16)),
-        ),
-      ),
-    ),
-  );
-}
-
 class _SearchField extends StatelessWidget {
   const _SearchField({
     required this.fieldKey,
@@ -399,11 +275,7 @@ class _SegmentedFilter extends StatelessWidget {
   final _Filter value;
   final ValueChanged<_Filter> onChanged;
 
-  static const _items = [
-    (_Filter.all, 'All'),
-    (_Filter.missed, 'Missed'),
-    (_Filter.contacts, 'Contacts'),
-  ];
+  static const _items = [(_Filter.all, 'All'), (_Filter.missed, 'Missed')];
 
   @override
   Widget build(BuildContext context) {

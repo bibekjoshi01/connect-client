@@ -90,7 +90,6 @@ class _PreferencesScreenState extends State<PreferencesScreen>
     with WidgetsBindingObserver {
   Map<String, bool> _flags = {};
   bool _busy = false;
-  Map<String, int> _delivery = {};
   void _registrationChanged() {
     if (mounted) setState(() {});
   }
@@ -117,12 +116,8 @@ class _PreferencesScreenState extends State<PreferencesScreen>
 
   Future<void> _refresh() async {
     final flags = await widget.platform.capabilities();
-    final delivery = await widget.platform.deliveryDiagnostics();
     if (mounted) {
-      setState(() {
-        _flags = flags;
-        _delivery = delivery;
-      });
+      setState(() => _flags = flags);
     }
   }
 
@@ -140,102 +135,63 @@ class _PreferencesScreenState extends State<PreferencesScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notifications & sounds')),
+    appBar: AppBar(title: const Text('Notifications & Sounds')),
     body: SafeArea(
       child: PageContent(
         children: [
-          const SupportingText(
-            'Android manages incoming call alerts, ringtone, vibration and lock-screen visibility.',
+          const SectionLabel('Notifications'),
+          GroupCard(
+            children: [
+              ListTile(
+                key: const ValueKey('enable-call-notifications'),
+                leading: const Icon(Icons.notifications_none_rounded),
+                title: const Text('Call Notifications'),
+                subtitle: Text(_flags['notifications'] == true ? 'On' : 'Off'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: !_busy && widget.platform.enabled
+                    ? (_flags['notifications'] == true
+                          ? widget.platform.settings
+                          : _enable)
+                    : null,
+              ),
+              ListTile(
+                leading: const Icon(Icons.lock_outline_rounded),
+                title: const Text('Lock Screen'),
+                subtitle: Text(_flags['full_screen'] == true ? 'On' : 'Off'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: widget.platform.enabled
+                    ? widget.platform.fullScreenSettings
+                    : null,
+              ),
+            ],
           ),
-          const SectionLabel('Incoming calls'),
-          SurfaceCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.notifications_none_rounded),
-                  title: const Text('Call Notifications'),
-                  subtitle: Text(
-                    _flags['notifications'] == true
-                        ? 'Allowed'
-                        : 'Allow notifications to hear incoming calls',
-                  ),
+          const SectionLabel('Sounds'),
+          GroupCard(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.volume_up_outlined),
+                title: const Text('Ringtone & Vibration'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: widget.platform.enabled
+                    ? widget.platform.settings
+                    : null,
+              ),
+            ],
+          ),
+          if (widget.platform.enabled &&
+              widget.platform.registrationState == PushRegistrationState.failed)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: ListTile(
+                leading: const Icon(Icons.info_outline_rounded),
+                title: const Text('Incoming Calls Unavailable'),
+                trailing: TextButton(
+                  key: const ValueKey('retry-push-registration'),
+                  onPressed: widget.platform.retryRegistration,
+                  child: const Text('Retry'),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: TextButton(
-                      key: const ValueKey('enable-call-notifications'),
-                      onPressed: _busy || !widget.platform.enabled
-                          ? null
-                          : _enable,
-                      child: const Text('Enable'),
-                    ),
-                  ),
-                ),
-                ListTile(
-                  title: const Text('Ringtone & Vibration'),
-                  subtitle: const Text(
-                    'Change Incoming calls in Android notification settings',
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: widget.platform.enabled
-                      ? widget.platform.settings
-                      : null,
-                ),
-                ListTile(
-                  title: const Text('Lock-Screen Calls'),
-                  subtitle: Text(
-                    _flags['full_screen'] == true
-                        ? 'Full-screen alerts allowed'
-                        : 'Allow full-screen alerts in Android settings',
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: widget.platform.enabled
-                      ? widget.platform.fullScreenSettings
-                      : null,
-                ),
-              ],
+              ),
             ),
-          ),
-          const SectionLabel('Delivery'),
-          SupportingText(
-            _flags['push'] == true
-                ? (widget.platform.registrationState ==
-                          PushRegistrationState.ready
-                      ? 'This device is registered for incoming calls.'
-                      : widget.platform.registrationState ==
-                            PushRegistrationState.registering
-                      ? 'Preparing incoming calls…'
-                      : 'This device is not registered for incoming calls yet. Check your connection and retry.')
-                : 'Incoming push is not configured in this build. Add Firebase configuration when building for deployment.',
-          ),
-          if (widget.platform.enabled)
-            TextButton(
-              key: const ValueKey('retry-push-registration'),
-              onPressed:
-                  widget.platform.registrationState ==
-                      PushRegistrationState.registering
-                  ? null
-                  : widget.platform.retryRegistration,
-              child: const Text('Retry Incoming Call Setup'),
-            ),
-          if (_delivery.isNotEmpty)
-            ExpansionTile(
-              title: const Text('Delivery Diagnostics'),
-              children: [
-                for (final entry in _delivery.entries)
-                  ListTile(
-                    title: Text(entry.key.replaceAll('_', ' ')),
-                    trailing: Text('${entry.value}'),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 20),
-          const SupportingText(
-            'Force stopping the app prevents incoming notifications until you open it again. Device battery restrictions and Do Not Disturb can silence calls. No calls are placed or answered without your action.',
-          ),
         ],
       ),
     ),
@@ -246,56 +202,54 @@ class HelpScreen extends StatelessWidget {
   const HelpScreen({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Help & feedback')),
+    appBar: AppBar(title: const Text('Help & Feedback'), centerTitle: true),
     body: SafeArea(
       child: PageContent(
         children: [
-          Text(
-            'How can we help?',
-            style: Theme.of(context).textTheme.headlineMedium,
-          ),
-          const SizedBox(height: 16),
           for (final item in const [
             (
               'What is a CIDN?',
-              'A CIDN is a permanent 10-digit Connect identification number. Log in using your CIDN and password; usernames are for display. Keep leading zeros.',
+              'Your CIDN is your permanent 10-digit Connect number. Use it to sign in and share it so people can call you. Your username can change; your CIDN stays the same.',
             ),
             (
               'How do I make a call?',
-              'Enter or paste a CIDN on the dialer, then tap the call button. The other person can accept or reject in the app or from an incoming-call notification. Incoming delivery needs notification permission and a build configured for push.',
+              'Enter or paste a CIDN on the keypad, then tap the call button. The other person can answer in Connect or from their incoming call notification.',
             ),
             (
-              'Are calls connected?',
-              'Grant microphone access and wait for Connected. An ongoing call can continue with the screen locked. Incoming notifications require Firebase configuration and Android notification permissions.',
+              'How do I receive calls?',
+              'Allow microphone access and call notifications when asked. Check Notifications & Sounds in Settings if incoming calls do not ring. You can keep talking with your screen locked.',
             ),
             (
               'Where is my data saved?',
-              'Accounts are saved on the Connect server. Your session is stored securely on this device for up to seven days. Contacts are saved securely for each account on this phone and are not synced to other phones. Dialer input stays in memory. Android manages call notification settings.',
+              'Your account is saved with Connect. Contacts and call history stay securely on this phone and are not synced to other devices. Connect does not record your calls.',
             ),
             (
               'Can I move to another device?',
-              'Log in with your CIDN and password on another device; the previous session is revoked. A recovery code can recover a forgotten CIDN or reset your password.',
+              'Sign in with your CIDN and password on your new phone. You will be signed out on your previous phone. If you forget your CIDN or password, use one of your saved recovery codes.',
             ),
           ])
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: Text(item.$1),
+              leading: const SizedBox(width: 24),
+              title: Text(item.$1, textAlign: TextAlign.center),
+              expandedAlignment: Alignment.center,
               children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 20),
-                  child: SupportingText(item.$2),
+                  child: SupportingText(item.$2, center: true),
                 ),
               ],
             ),
-          const SectionLabel('Feedback'),
-          const SupportingText(
-            'Use this design review to flag confusing screens, missing actions or layout issues. Nothing is sent from this app.',
+          const SizedBox(height: 32),
+          Icon(
+            Icons.lock_outline_rounded,
+            size: 20,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
-          const SectionLabel('About Connect'),
-          const Text('Version 0.1.0'),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           const SupportingText(
-            'Accounts and native voice calls are supported. Audio passes through the trusted Connect relay with TLS on each connection.',
+            'Your calls are encrypted in transit.',
+            center: true,
           ),
         ],
       ),
@@ -307,7 +261,7 @@ class PrivacyScreen extends StatelessWidget {
   const PrivacyScreen({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Privacy & device')),
+    appBar: AppBar(title: const Text('Privacy & Device')),
     body: const SafeArea(
       child: PageContent(
         children: [

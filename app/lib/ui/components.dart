@@ -179,32 +179,31 @@ class PageHeading extends StatelessWidget {
   );
 }
 
-/// Waveform brand mark on an accent tile.
+/// Uses the launcher artwork so the in-app and Android logos match.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 100});
   final double size;
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: colors.primary,
-        borderRadius: BorderRadius.circular(size * .32),
+        borderRadius: BorderRadius.circular(size * .24),
         boxShadow: [
           BoxShadow(
-            color: colors.primary.withValues(alpha: .35),
+            color: AppTokens.lightAccent.withValues(alpha: .35),
             blurRadius: 40,
             spreadRadius: -8,
             offset: const Offset(0, 18),
           ),
         ],
       ),
-      child: Icon(
-        Icons.graphic_eq_rounded,
-        size: size * .5,
-        color: Colors.white,
+      child: Image.asset(
+        'assets/images/connect_logo.png',
+        width: size,
+        height: size,
+        excludeFromSemantics: true,
       ),
     );
   }

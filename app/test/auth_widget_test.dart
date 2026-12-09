@@ -93,7 +93,7 @@ void main() {
     'recovery needs no CIDN, shows new codes, then prefills normal login',
     (tester) async {
       await start(tester, FakeAuthApi(), MemorySessionStore());
-      await tap(tester, find.text('Forgot CIDN or password?'));
+      await tap(tester, find.text('Forgot CIDN or Password?'));
       expect(find.byKey(const ValueKey('cidn-field')), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('recovery-code-field')),
@@ -126,7 +126,7 @@ void main() {
       final store = MemorySessionStore()..value = testSession();
       await start(tester, FakeAuthApi(), store);
       await tap(tester, find.byKey(const ValueKey('home-tab')));
-      await tap(tester, find.text('Replace recovery codes'));
+      await tap(tester, find.text('Replace Recovery Codes'));
       await tester.enterText(
         find.byKey(const ValueKey('password-field')),
         testPassword,
@@ -134,7 +134,7 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('submit-account')));
       await saveCodes(tester);
       await tap(tester, find.byKey(const ValueKey('home-tab')));
-      await tap(tester, find.text('Change password'));
+      await tap(tester, find.text('Change Password'));
       await tester.enterText(
         find.byKey(const ValueKey('password-field')),
         testPassword,
@@ -157,7 +157,7 @@ void main() {
     final store = MemorySessionStore()..value = testSession();
     await start(tester, api, store);
     await tap(tester, find.byKey(const ValueKey('home-tab')));
-    await tap(tester, find.text('Change password'));
+    await tap(tester, find.text('Change Password'));
     api.revoked = true;
     for (final state in [
       AppLifecycleState.inactive,
@@ -170,7 +170,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     await tester.pumpAndSettle();
-    expect(find.text('Change password'), findsNothing);
+    expect(find.text('Change Password'), findsNothing);
     expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
     expect(store.value, isNull);
   });

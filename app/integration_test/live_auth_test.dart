@@ -229,7 +229,7 @@ void main() {
     );
     await qaTap(tester, qaKey('appearance'));
     await qaTap(tester, qaKey('theme-light'));
-    await qaTap(tester, find.text('Notifications & sounds'));
+    await qaTap(tester, find.text('Notifications & Sounds'));
     qaCheck(
       find.text('Call Notifications').evaluate().isNotEmpty,
       'Call notifications must expose real Android controls',
@@ -239,13 +239,13 @@ void main() {
       'No simulated notification preference may be shown',
     );
     await qaBack(tester);
-    await qaTap(tester, find.text('Notifications & sounds'));
+    await qaTap(tester, find.text('Notifications & Sounds'));
     qaCheck(
       find.text('Call Notifications').evaluate().isNotEmpty,
       'Notification settings must remain accessible after route changes',
     );
     await qaBack(tester);
-    for (final page in ['Privacy & device', 'Help & feedback']) {
+    for (final page in ['Privacy & Device', 'Help & Feedback']) {
       await qaTap(tester, find.text(page));
       await qaBack(tester);
     }
@@ -274,7 +274,7 @@ void main() {
       'Renamed username must be saved on the live server',
     );
 
-    await qaTap(tester, find.text('Change password'));
+    await qaTap(tester, find.text('Change Password'));
     await qaEnter(tester, 'password-field', 'Wrong current password');
     await qaPasswords(tester, changedPassword);
     await qaTap(tester, qaKey('submit-account'));
@@ -283,7 +283,7 @@ void main() {
       'Wrong current password must keep a valid session signed in',
     );
     await qaBack(tester);
-    await qaTap(tester, find.text('Replace recovery codes'));
+    await qaTap(tester, find.text('Replace Recovery Codes'));
     await qaEnter(tester, 'password-field', password);
     await qaTap(tester, qaKey('submit-account'));
     qaCheck(
@@ -340,7 +340,7 @@ void main() {
       401,
       'Logout must revoke the server token',
     );
-    await qaTap(tester, find.text('Create an account'));
+    await qaTap(tester, find.text('Create an Account'));
     await qaEnter(tester, 'username-field', renamed);
     await qaPasswords(tester, password);
     await qaTap(tester, qaKey('submit-account'));
@@ -348,7 +348,7 @@ void main() {
       qaKey('auth-error').evaluate().isNotEmpty && auth.session == null,
       'Duplicate username must surface a server conflict',
     );
-    await qaTap(tester, find.text('Back to login'));
+    await qaTap(tester, find.text('Back to Log In'));
     await qaEnter(tester, 'cidn-field', cidn);
     await qaEnter(tester, 'password-field', 'Wrong login password');
     await qaTap(tester, qaKey('submit-account'));
@@ -356,7 +356,7 @@ void main() {
       auth.session == null && qaKey('auth-error').evaluate().isNotEmpty,
       'Wrong login password must be rejected',
     );
-    await qaTap(tester, find.text('Forgot CIDN or password?'));
+    await qaTap(tester, find.text('Forgot CIDN or Password?'));
     qaCheck(
       qaKey('cidn-field').evaluate().isEmpty,
       'Recovery must not require CIDN',
@@ -395,7 +395,7 @@ void main() {
     qaCheck(auth.session != null, 'New recovery password must log in');
     final beforeChange = auth.session!;
     await qaTap(tester, qaKey('home-tab'));
-    await qaTap(tester, find.text('Change password'));
+    await qaTap(tester, find.text('Change Password'));
     await qaEnter(tester, 'password-field', changedPassword);
     await qaPasswords(tester, finalPassword);
     await qaTap(tester, qaKey('submit-account'));
@@ -416,7 +416,7 @@ void main() {
     // polling discover it rather than manually invoking controller validation.
     final beforeReplacement = auth.session!;
     await qaTap(tester, qaKey('home-tab'));
-    await qaTap(tester, find.text('Change password'));
+    await qaTap(tester, find.text('Change Password'));
     final secondClient = await AuthApi().login(cidn, finalPassword);
     extraTokens.add(secondClient.token);
     await qaStatus(

@@ -207,7 +207,7 @@ void main() {
       await tapVisible(tester, find.byKey(const ValueKey('recents-tab')));
       expect(find.text('Not answered'), findsOneWidget);
       await tapVisible(tester, find.byKey(const ValueKey('filter-missed')));
-      expect(find.text('No missed calls'), findsOneWidget);
+      expect(find.text('No Missed Calls'), findsOneWidget);
       expect(find.byKey(const ValueKey('open-keypad')), findsNothing);
       expect(find.byType(FloatingActionButton), findsNothing);
       await tapVisible(tester, find.byKey(const ValueKey('keypad-tab')));
@@ -216,7 +216,7 @@ void main() {
   );
 
   testWidgets(
-    'centered keypad retains input across Contacts and More; back returns to Keypad',
+    'centered keypad retains input across Contacts and Settings; back returns to Keypad',
     (tester) async {
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
@@ -224,7 +224,7 @@ void main() {
       final tabs = tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(
         tabs.destinations.map((item) => (item as NavigationDestination).label),
-        ['Keypad', 'Recents', 'Contacts', 'Home'],
+        ['Keypad', 'Recents', 'Contacts', 'Settings'],
       );
       expect(tabs.selectedIndex, 0);
       await dial(tester, sampleCallId);
@@ -305,22 +305,20 @@ void main() {
     await tester.pumpAndSettle();
     for (final page in [
       find.byKey(const ValueKey('my-cidn')),
-      find.text('Notifications & sounds'),
-      find.text('Privacy & device'),
-      find.text('Help & feedback'),
+      find.text('Notifications & Sounds'),
+      find.text('Privacy & Device'),
+      find.text('Help & Feedback'),
     ]) {
       await tapVisible(tester, page);
       expect(tester.takeException(), isNull);
       await tester.pageBack();
       await tester.pumpAndSettle();
     }
-    await tapVisible(tester, find.text('Notifications & sounds'));
+    await tapVisible(tester, find.text('Notifications & Sounds'));
     expect(find.text('Ringtone & Vibration'), findsOneWidget);
     expect(find.byType(SwitchListTile), findsNothing);
-    expect(
-      find.textContaining('Incoming push is not configured'),
-      findsOneWidget,
-    );
+    expect(find.text('Call Notifications'), findsOneWidget);
+    expect(find.text('Lock Screen'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tapVisible(tester, find.byKey(const ValueKey('logout')));
@@ -329,7 +327,7 @@ void main() {
     await tapVisible(tester, find.byKey(const ValueKey('logout')));
     await tapVisible(tester, find.byKey(const ValueKey('confirm-action')));
     expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
-    await tapVisible(tester, find.text('Create an account'));
+    await tapVisible(tester, find.text('Create an Account'));
     await tester.enterText(
       find.byKey(const ValueKey('username-field')),
       'alice',
@@ -380,9 +378,9 @@ void main() {
       await tapVisible(tester, find.byKey(const ValueKey('theme-light')));
       for (final page in [
         find.byKey(const ValueKey('my-cidn')),
-        find.text('Notifications & sounds'),
-        find.text('Privacy & device'),
-        find.text('Help & feedback'),
+        find.text('Notifications & Sounds'),
+        find.text('Privacy & Device'),
+        find.text('Help & Feedback'),
       ]) {
         await tapVisible(tester, page);
         expect(tester.takeException(), isNull);

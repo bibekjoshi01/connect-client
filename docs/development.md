@@ -24,10 +24,10 @@ mutation retries exist. Late profile results cannot overwrite a newer auth mutat
 A failed secure-storage write keeps the current session and signup codes in memory
 and warns that login will be needed after restart; there is no plaintext fallback.
 
-Signed-in navigation has Keypad, Recents, Contacts and Home bottom tabs, following the
+Signed-in navigation has Keypad, Recents, Contacts and Settings bottom tabs, following the
 Figma Android design. Keypad opens by default and retains its input across tab changes;
 long-press its number to paste a CIDN. Recents lists calls made and received on this phone
-(`app/lib/recents`: encrypted, origin/account scoped, at most 200, never uploaded). Home
+(`app/lib/recents`: encrypted, origin/account scoped, at most 200, never uploaded). Settings
 contains account and preference actions; its CIDN card opens My CIDN with the real username
 and CIDN. Contacts support add/edit/delete via a contact page, search by name/CIDN and calling. `app/lib/contacts` stores up to
 1,000 contacts securely, scoped to API origin and account ID, with no device-address-book
@@ -236,7 +236,7 @@ account credentials. OS Force stop and manufacturer battery rules remain limits.
 The release build reads ignored `app/android/app/google-services.json` and
 `app/android/key.properties`; it refuses missing deployment configuration. The
 server service-account key never belongs here. Debug without Firebase supports
-foreground receiving only. Home → Notifications & sounds opens real Android controls;
+foreground receiving only. Settings → Notifications & Sounds opens real Android controls;
 no preview notification toggles are retained.
 
 References reviewed for architecture (no upstream calling code copied):

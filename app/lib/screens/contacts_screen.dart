@@ -337,10 +337,6 @@ class _ContactEditorState extends State<ContactEditor> {
                     validator: (value) => cidnError(unformatCidn(value ?? '')),
                     onFieldSubmitted: (_) => _save(),
                   ),
-                  const SizedBox(height: 20),
-                  const SupportingText(
-                    'This name is saved only in your contacts. The person’s account username is managed by them.',
-                  ),
                   if (_error != null) ...[
                     const SizedBox(height: 16),
                     Text(
