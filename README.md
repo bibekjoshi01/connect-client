@@ -12,11 +12,16 @@ device revokes the previous session.
 ## Setup
 
 Install Flutter **3.47.8** (bundled Dart **3.13.7**), JDK **21** and the Android SDK:
-platform **36**, build-tools **36.0.0**, NDK **28.2.13676358**.
+platforms **35 and 36**, build-tools **36.0.0**, NDK **28.2.13676358**.
+The JNI plugin requires platform 35; the app uses platform 36.
 Put Flutter/Dart on `PATH` and configure `JAVA_HOME` and `ANDROID_HOME`.
 Run `flutter doctor` to verify your setup.
 If SDKs are already installed under this checkout's ignored `.tools/` directory,
 the Makefile uses them automatically. Valid SDK environment overrides are retained.
+The Makefile does not install SDKs: deleting `.tools/` requires restoring those
+tools or installing them elsewhere. To use another Flutter installation, pass
+`FLUTTER="/absolute/path/to/flutter/bin/flutter"` to `make`; configure `JAVA_HOME`
+and `ANDROID_HOME` for the corresponding Java and Android installations.
 
 For native development, install a C++20 compiler, CMake **3.22+**, CTest and
 clang-format **21.1.8**. Python is optional for installing the pinned formatter:

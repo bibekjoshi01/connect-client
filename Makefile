@@ -1,7 +1,8 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-FLUTTER ?= $(if $(wildcard $(CURDIR)/.tools/flutter/bin/flutter),$(CURDIR)/.tools/flutter/bin/flutter,flutter)
-DART ?= $(if $(wildcard $(CURDIR)/.tools/flutter/bin/dart),$(CURDIR)/.tools/flutter/bin/dart,dart)
+# Quote filesystem checks: GNU Make's wildcard splits paths containing spaces.
+FLUTTER ?= $(if $(shell test -x "$(CURDIR)/.tools/flutter/bin/flutter" && echo yes),$(CURDIR)/.tools/flutter/bin/flutter,flutter)
+DART ?= $(if $(shell test -x "$(CURDIR)/.tools/flutter/bin/dart" && echo yes),$(CURDIR)/.tools/flutter/bin/dart,dart)
 API_BASE_URL ?= https://connect.bibekjoshi01.com.np
 ADB ?= $(if $(ANDROID_HOME),$(ANDROID_HOME)/platform-tools/adb,adb)
 CLANG_FORMAT ?= clang-format
@@ -12,15 +13,15 @@ NATIVE_BUILD_DIR := $(ROOT_DIR)/.build/native
 CPP_FILES := $(shell find native/include native/src native/tests -type f \( -name '*.cpp' -o -name '*.hpp' \))
 
 # Use optional local toolchains; retain valid SDK environment overrides.
-ifneq ($(wildcard $(ROOT_DIR)/.tools/flutter/bin/flutter),)
+ifneq ($(shell test -x "$(ROOT_DIR)/.tools/flutter/bin/flutter" && echo yes),)
 export PUB_CACHE ?= $(ROOT_DIR)/.cache/pub
 endif
-ifneq ($(wildcard $(ROOT_DIR)/.tools/jdk21/Contents/Home/bin/java),)
+ifneq ($(shell test -x "$(ROOT_DIR)/.tools/jdk21/Contents/Home/bin/java" && echo yes),)
 export JAVA_HOME ?= $(ROOT_DIR)/.tools/jdk21/Contents/Home
 export GRADLE_USER_HOME ?= $(ROOT_DIR)/.cache/gradle
 endif
-ifneq ($(wildcard $(ROOT_DIR)/.tools/android-sdk/platform-tools/adb),)
-ifeq ($(wildcard $(ANDROID_HOME)/platform-tools/adb),)
+ifneq ($(shell test -x "$(ROOT_DIR)/.tools/android-sdk/platform-tools/adb" && echo yes),)
+ifeq ($(shell test -x "$(ANDROID_HOME)/platform-tools/adb" && echo yes),)
 export ANDROID_HOME := $(ROOT_DIR)/.tools/android-sdk
 endif
 endif
@@ -44,6 +45,10 @@ help:
 	@echo '  make native-check  Check C++ formatting, build and run host tests'
 
 deps:
+	@test -x "$(FLUTTER)" || command -v "$(FLUTTER)" >/dev/null 2>&1 || { \
+		echo 'Flutter SDK not found. Install the SDK listed in README.md, or set FLUTTER=/absolute/path/to/flutter/bin/flutter.' >&2; \
+		exit 1; \
+	}
 	cd app && "$(FLUTTER)" pub get --enforce-lockfile
 
 run: deps
