@@ -3,6 +3,7 @@ import 'package:connect_mobile/auth/auth_controller.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/calling/media_transport.dart';
+import 'package:connect_mobile/contacts/contacts.dart';
 import 'package:connect_mobile/screens/call_screen.dart';
 import 'package:connect_mobile/recents/recents.dart';
 import 'package:flutter/material.dart';
@@ -38,6 +39,8 @@ boot(
   WidgetTester tester, {
   FakeAudioDevice? audio,
   FakeMediaConnection? media,
+  bool ready = true,
+  MemoryContactsStore? contacts,
 }) async {
   final socket = FakeSignalConnection();
   final calls = CallController(connect: (_) async => socket);
@@ -56,13 +59,16 @@ boot(
         audio: audio,
         media: media,
       ),
-      contactsStore: (_, _) => MemoryContactsStore(),
+      contactsStore: (_, _) => contacts ?? MemoryContactsStore(),
       recentsStore: (_, _) => MemoryRecentsStore(),
     ),
   );
-  await tester.pumpAndSettle();
-  socket.event(const SignalEvent(type: 'ready'));
-  await tester.pumpAndSettle();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+  if (ready) {
+    socket.event(const SignalEvent(type: 'ready'));
+    await tester.pumpAndSettle();
+  }
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     resumeApp(tester);
@@ -72,6 +78,80 @@ boot(
 }
 
 void main() {
+  testWidgets('ordinary connection setup stays local to call actions', (
+    tester,
+  ) async {
+    final audio = FakeAudioDevice();
+    final contacts = MemoryContactsStore()
+      ..values = [const Contact(cidn: peerCidn, name: 'Bob')];
+    final (calls, socket, _, _) = await boot(
+      tester,
+      audio: audio,
+      ready: false,
+      contacts: contacts,
+    );
+    expect(calls.status, SignalingStatus.connecting);
+    expect(find.byType(MaterialBanner), findsNothing);
+    expect(find.text('Connecting for calls…'), findsNothing);
+    final button = find.byKey(const ValueKey('start-call'));
+    expect(tester.widget<IconButton>(button).onPressed, isNull);
+    expect(
+      find.descendant(
+        of: button,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('contacts-tab')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('contact-$peerCidn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('call-contact-detail')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.text('Getting calling ready. Please try again in a moment.'),
+      findsOneWidget,
+    );
+    expect(socket.commands, isEmpty);
+    expect(audio.starts, 0);
+    expect(find.byType(CallScreen), findsNothing);
+
+    socket.event(const SignalEvent(type: 'ready'));
+    await tester.pumpAndSettle();
+    expect(socket.commands, isEmpty);
+    expect(audio.starts, 0);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, 'keypad-tab');
+    expect(tester.widget<IconButton>(button).onPressed, isNotNull);
+    expect(
+      find.descendant(
+        of: button,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    expect(find.byType(MaterialBanner), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('connection failure remains visible and retry is explicit', (
+    tester,
+  ) async {
+    final (calls, socket, _, _) = await boot(tester, ready: false);
+    socket.stream.addError(StateError('synthetic connection failure'));
+    await tester.pumpAndSettle();
+    expect(calls.status, SignalingStatus.offline);
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    final retry = tester.widget<TextButton>(
+      find.byKey(const ValueKey('reconnect-calls')),
+    );
+    expect(retry.onPressed, isNotNull);
+    expect(socket.commands, isEmpty);
+  });
+
   testWidgets(
     'incoming call appears over settings and waits for server accept/end',
     (tester) async {

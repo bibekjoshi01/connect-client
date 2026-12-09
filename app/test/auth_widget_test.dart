@@ -144,7 +144,7 @@ void main() {
       expect(find.byKey(const ValueKey('cidn-field')), findsOneWidget);
       expect(
         find.text('Password changed. Log in again with your new password.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(store.value, isNull);
     },

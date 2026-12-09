@@ -446,7 +446,17 @@ class _AppHomeState extends State<_AppHome> {
     }
   }
 
-  void _dial(String cidn) => unawaited(widget.voice.dial(cidn));
+  void _dial(String cidn) {
+    if (widget.calls.status == SignalingStatus.connecting) {
+      showFeedback(
+        context,
+        'Getting calling ready. Please try again in a moment.',
+      );
+      return;
+    }
+    unawaited(widget.voice.dial(cidn));
+  }
+
   void _select(int page) => setState(() => _selectedPage = page);
 
   Widget? _fab() {
@@ -514,14 +524,12 @@ class _AppHomeState extends State<_AppHome> {
                   ),
                 ],
               ),
-            if (widget.calls.status != SignalingStatus.ready ||
+            if (widget.calls.status == SignalingStatus.offline ||
                 (widget.calls.message != null && widget.calls.call == null))
               MaterialBanner(
                 content: Text(
-                  widget.calls.status == SignalingStatus.connecting
-                      ? 'Connecting for calls…'
-                      : widget.calls.message ??
-                            'Calling is unavailable. Connect and try again.',
+                  widget.calls.message ??
+                      'Calling is unavailable. Connect and try again.',
                 ),
                 actions: [
                   TextButton(
@@ -546,6 +554,8 @@ class _AppHomeState extends State<_AppHome> {
                   NewCallScreen(
                     key: const ValueKey('dialer'),
                     embedded: true,
+                    connecting:
+                        widget.calls.status == SignalingStatus.connecting,
                     contacts: widget.contacts,
                     onDial: _dial,
                     onSaveContact: (cidn) =>

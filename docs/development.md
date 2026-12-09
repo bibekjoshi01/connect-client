@@ -160,6 +160,11 @@ Local receipt counters and server pipeline counters separate presentation from
 Firebase acceptance; physical background/lock-screen delivery still needs testing.
 
 The app connects after account initialization and recovery-code acknowledgement.
+Ordinary signaling setup shows progress on the keypad's Call button rather than
+a page-wide banner. Contacts and recents remain browsable; attempts to call while
+connecting show feedback without sending or queuing an invitation. Connection
+failures retain an explicit Connect action. The session still must be verified
+before the signed-in shell opens.
 Incoming calls appear over the current route. Idle sockets close on pause, while a live call retains the cached Flutter engine under an Android foreground service. Resume verifies the session and reconnects idle signaling.
 No mutation is retried. Auth loss clears call/peer data, and late old-connection
 responses cannot restore it. Unknown invite outcomes close the socket so a call

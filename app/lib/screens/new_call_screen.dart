@@ -10,6 +10,7 @@ class NewCallScreen extends StatefulWidget {
   const NewCallScreen({
     super.key,
     this.embedded = false,
+    this.connecting = false,
     required this.onDial,
     this.onSaveContact,
     this.contacts,
@@ -18,6 +19,7 @@ class NewCallScreen extends StatefulWidget {
   final ContactsController? contacts;
   final ValueChanged<String>? onSaveContact;
   final bool embedded;
+  final bool connecting;
 
   @override
   State<NewCallScreen> createState() => _NewCallScreenState();
@@ -244,8 +246,8 @@ class _NewCallScreenState extends State<NewCallScreen> {
           const Expanded(child: SizedBox()),
           IconButton.filled(
             key: const ValueKey('start-call'),
-            tooltip: 'Call',
-            onPressed: _dial,
+            tooltip: widget.connecting ? 'Connecting Calls' : 'Call',
+            onPressed: widget.connecting ? null : _dial,
             style: IconButton.styleFrom(
               backgroundColor: colors.tertiary,
               foregroundColor: Colors.white,
@@ -254,7 +256,16 @@ class _NewCallScreenState extends State<NewCallScreen> {
                 borderRadius: BorderRadius.circular(34),
               ),
             ),
-            icon: const Icon(Icons.call_outlined),
+            icon: widget.connecting
+                ? SizedBox.square(
+                    dimension: 26,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: colors.onSurfaceVariant,
+                      semanticsLabel: 'Connecting calls',
+                    ),
+                  )
+                : const Icon(Icons.call_outlined),
             iconSize: 30,
           ),
           Expanded(

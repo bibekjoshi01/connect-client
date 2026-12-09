@@ -185,13 +185,6 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                     AccountAction.codes => 'Your current password is required. All old recovery codes become invalid immediately.',
                   }),
                 ),
-                if (widget.auth.message != null && widget.onAction != null) ...[
-                  Text(
-                    widget.auth.message!,
-                    key: const ValueKey('auth-notice'),
-                  ),
-                  const SizedBox(height: 16),
-                ],
                 Form(
                   key: _form,
                   child: AutofillGroup(

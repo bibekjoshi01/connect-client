@@ -1,0 +1,50 @@
+flowchart TB
+  subgraph Flutter[Flutter presentation and state]
+    App[ConnectApp: lifecycle and navigation]
+    AuthUI[Welcome / Log In / Create Account / Recover]
+    Shell[IndexedStack: Keypad / Recents / Contacts / Settings]
+    CallUI[CallScreen: incoming and outgoing call route]
+    Auth[AuthController: verified session and account actions]
+    Calls[CallController: server-authoritative call state]
+    Voice[VoiceController: consent, media setup and recovery]
+    Local[ContactsController / RecentsController]
+    Store[Encrypted account-scoped local storage]
+    App --> AuthUI
+    App --> Shell
+    App --> CallUI
+    AuthUI --> Auth
+    Shell --> Auth
+    Shell --> Local
+    Local --> Store
+    Auth --> Store
+    Shell --> Voice
+    CallUI --> Voice
+    CallUI --> Calls
+    Voice --> Calls
+  end
+  subgraph Android[Android native host and portable audio]
+    Bridge[Platform channels: encoded packets and commands]
+    Host[Kotlin: Telecom / ongoing-call service / AudioRecord and AudioTrack]
+    Native[C++20: PCMU codec / constrained RTP / jitter buffer / PLC]
+    Push[IncomingPushService: notification and presentation receipt]
+    Voice <--> Bridge
+    Bridge <--> Host
+    Host <--> Native
+    Push -. nonce-bound notification handoff .-> Host
+  end
+  subgraph Backend[Backend boundary]
+    API[Nginx and Go API: accounts / signaling / trusted media relay]
+    PG[(PostgreSQL: accounts / sessions / push registrations)]
+    API --> PG
+  end
+  Auth <-->|HTTPS account API| API
+  Calls <-->|WSS signaling| API
+  Voice <-->|Separate WSS media: 172-byte RTP/PCMU frames| API
+  API -. expiring high-priority hint .-> FCM[Firebase FCM]
+  FCM -. data message .-> Push
+  Push -. call-scoped HTTPS presentation receipt .-> API
+
+  %% Media is TLS-protected on each leg, not end-to-end encrypted.
+  %% PCM stays native; contacts and recent-call records stay on this phone.
+  %% Incoming push alone does not start Flutter, accept a call or capture audio.
+  %% Deployment topology is from source/runbooks, not a live production audit.
