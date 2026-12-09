@@ -87,6 +87,14 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
     AccountAction.codes => 'Generate New Codes',
     _ => _title,
   };
+  String get _progressLabel => switch (widget.action) {
+    AccountAction.login => 'Logging In…',
+    AccountAction.register => 'Creating Account…',
+    AccountAction.recover => 'Recovering Account…',
+    AccountAction.rename => 'Saving Changes…',
+    AccountAction.password => 'Updating Password…',
+    AccountAction.codes => 'Generating New Codes…',
+  };
 
   @override
   void initState() {
@@ -329,10 +337,27 @@ class _AccountFormScreenState extends State<AccountFormScreen> {
                   key: const ValueKey('submit-account'),
                   onPressed: busy ? null : _submit,
                   child: busy
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                      ? Semantics(
+                          liveRegion: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Flexible(
+                                child: Text(
+                                  _progressLabel,
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ],
+                          ),
                         )
                       : Text(_submitLabel),
                 ),
