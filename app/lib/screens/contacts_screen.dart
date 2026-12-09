@@ -301,6 +301,7 @@ class _ContactEditorState extends State<ContactEditor> {
       ),
       body: SafeArea(
         child: PageContent(
+          padding: const EdgeInsets.fromLTRB(16, 32, 16, 32),
           children: [
             Form(
               key: _form,

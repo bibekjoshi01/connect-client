@@ -372,7 +372,9 @@ class _DialKey extends StatelessWidget {
       onPressed: onPressed,
       style: TextButton.styleFrom(
         foregroundColor: colors.onSurface,
-        backgroundColor: colors.surfaceContainerHigh,
+        backgroundColor: colors.brightness == Brightness.light
+            ? colors.surfaceContainerHighest
+            : colors.surfaceContainerHigh,
         fixedSize: const Size(78, 78),
         minimumSize: const Size(78, 78),
         overlayColor: colors.onSurface.withValues(alpha: .08),
