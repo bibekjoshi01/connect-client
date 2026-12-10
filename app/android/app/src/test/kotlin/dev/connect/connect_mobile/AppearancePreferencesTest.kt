@@ -21,7 +21,7 @@ class AppearancePreferencesTest {
     }
 
     @Test fun selectionIsWrittenToDiskAndRestoredByANewInstance() {
-        assertEquals("light", AppearancePreferences(context).readTheme())
+        assertEquals("system", AppearancePreferences(context).readTheme())
         for (mode in listOf("dark", "system", "light")) {
             assertTrue(AppearancePreferences(context).writeTheme(mode))
             assertEquals(mode, AppearancePreferences(context).readTheme())

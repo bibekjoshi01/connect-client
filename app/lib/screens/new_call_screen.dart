@@ -30,27 +30,48 @@ class NewCallScreen extends StatefulWidget {
 }
 
 class _NewCallScreenState extends State<NewCallScreen> {
-  String _callId = '';
+  final _number = TextEditingController();
+  String get _callId => unformatCidn(_number.text);
   String? _error;
 
-  void _append(String character) {
-    if (_callId.length == 10) return;
-    unawaited(UiSounds.digit(character));
+  @override
+  void dispose() {
+    _number.dispose();
+    super.dispose();
+  }
+
+  void _edit(String replacement) {
+    final oldValue = _number.value;
+    final selection = oldValue.selection.isValid
+        ? oldValue.selection
+        : TextSelection.collapsed(offset: oldValue.text.length);
+    final before = oldValue.copyWith(selection: selection);
+    var start = selection.start;
+    if (replacement.isEmpty && selection.isCollapsed) {
+      if (start == 0) return;
+      start--;
+    }
+    final value = const CidnInputFormatter().formatEditUpdate(
+      before,
+      TextEditingValue(
+        text: oldValue.text.replaceRange(start, selection.end, replacement),
+        selection: TextSelection.collapsed(offset: start + replacement.length),
+      ),
+    );
+    if (value == before) return;
+    if (replacement.isNotEmpty) unawaited(UiSounds.digit(replacement));
     setState(() {
-      _callId += character;
+      _number.value = value;
       _error = null;
     });
   }
 
-  void _delete() => setState(() {
-    if (_callId.isNotEmpty) {
-      _callId = _callId.substring(0, _callId.length - 1);
-    }
-    _error = null;
-  });
-
-  void _clear() => setState(() {
-    _callId = '';
+  void _setNumber(String cidn) => setState(() {
+    final text = formatCidn(cidn);
+    _number.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
     _error = null;
   });
 
@@ -60,14 +81,11 @@ class _NewCallScreenState extends State<NewCallScreen> {
       if (!mounted) return;
       final value = unformatCidn(clipboard?.text?.trim() ?? '');
       final error = cidnError(value);
-      setState(() {
-        if (error == null) {
-          _callId = value;
-          _error = null;
-        } else {
-          _error = error;
-        }
-      });
+      if (error == null) {
+        _setNumber(value);
+      } else {
+        setState(() => _error = error);
+      }
     } on PlatformException {
       if (mounted) {
         setState(
@@ -86,14 +104,11 @@ class _NewCallScreenState extends State<NewCallScreen> {
       ),
     );
     if (!mounted || widget.contacts != contacts || cidn == null) return;
-    setState(() {
-      _callId = cidn;
-      _error = null;
-    });
+    _setNumber(cidn);
   }
 
   void _dial() {
-    final cidn = unformatCidn(_callId);
+    final cidn = _callId;
     final error = cidnError(cidn);
     if (error != null) {
       setState(() => _error = error);
@@ -168,32 +183,37 @@ class _NewCallScreenState extends State<NewCallScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            GestureDetector(
-              key: const ValueKey('paste-call-id'),
-              behavior: HitTestBehavior.opaque,
-              onLongPress: _paste,
-              child: Semantics(
-                hint: 'Long press to paste a CIDN',
-                child: SizedBox(
-                  height: 56,
-                  width: double.infinity,
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        _callId.isEmpty ? 'Enter CIDN' : formatCidn(_callId),
-                        key: const ValueKey('call-id-display'),
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: theme.textTheme.displaySmall?.copyWith(
-                          fontSize: _callId.isEmpty ? 28 : 40,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: _callId.isEmpty
-                              ? colors.outline
-                              : colors.onSurface,
-                        ),
+            SizedBox(
+              height: 56,
+              child: Center(
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.1,
+                  child: TextField(
+                    key: const ValueKey('call-id-display'),
+                    controller: _number,
+                    keyboardType: TextInputType.none,
+                    inputFormatters: const [CidnInputFormatter()],
+                    onChanged: (_) => setState(() => _error = null),
+                    maxLines: 1,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textAlign: TextAlign.center,
+                    textDirection: TextDirection.ltr,
+                    style: theme.textTheme.displaySmall?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: colors.onSurface,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Enter CIDN',
+                      hintStyle: theme.textTheme.displaySmall?.copyWith(
+                        fontSize: 28,
+                        color: colors.outline,
                       ),
+                      filled: false,
+                      isCollapsed: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
                     ),
                   ),
                 ),
@@ -239,7 +259,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
                     _DialKey(
                       key: ValueKey('dial-$character'),
                       label: character,
-                      onPressed: () => _append(character),
+                      onPressed: () => _edit(character),
                     ),
                 ],
               ),
@@ -256,7 +276,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
               _DialKey(
                 key: const ValueKey('dial-0'),
                 label: '0',
-                onPressed: () => _append('0'),
+                onPressed: () => _edit('0'),
               ),
               _DialKey(
                 key: const ValueKey('choose-contact'),
@@ -308,11 +328,11 @@ class _NewCallScreenState extends State<NewCallScreen> {
                   ? null
                   : Semantics(
                       button: true,
-                      label: 'Delete last digit. Hold to clear.',
+                      label: 'Delete digit or selection. Hold to clear.',
                       child: InkResponse(
                         key: const ValueKey('delete-call-id'),
-                        onTap: _delete,
-                        onLongPress: _clear,
+                        onTap: () => _edit(''),
+                        onLongPress: () => _setNumber(''),
                         radius: 28,
                         child: Padding(
                           padding: const EdgeInsets.all(12),
@@ -390,12 +410,14 @@ class _NewCallScreenState extends State<NewCallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screen = widget.contacts == null
-        ? _layout(context)
-        : ListenableBuilder(
-            listenable: widget.contacts!,
-            builder: (context, _) => _layout(context),
-          );
+    final screen = TextFieldTapRegion(
+      child: widget.contacts == null
+          ? _layout(context)
+          : ListenableBuilder(
+              listenable: widget.contacts!,
+              builder: (context, _) => _layout(context),
+            ),
+    );
     return widget.embedded
         ? screen
         : Scaffold(

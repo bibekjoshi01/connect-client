@@ -29,14 +29,16 @@ bottom bar, with labels below icons and a capsule around the selected item. The 
 reserves its own space so it never covers the keypad's call controls. The shared
 Android theme and Recents screen use Telegram-inspired blue accents, native Roboto,
 flat list surfaces and regular/medium typography; Connect retains its own identity.
-Appearance (Light, Dark or Use Device Setting) is a device-wide preference in
-Android private app preferences. It loads before Flutter's first frame and survives
+Appearance follows the phone's theme by default. The user's choice (Light, Dark
+or Use Device Setting) is saved in Android private app preferences. It loads
+before Flutter's first frame and survives
 app/process restarts and sign-out. Theme writes are serialized; credentials and
 account data do not enter this preference store.
 The Settings footer reads the installed Android package version and build number
 through `connect/app_info`; it does not use a copied app or native engine version.
-Keypad opens by default and retains its input across tab changes. Paste CIDN
-reads the clipboard only on an explicit tap (long-pressing the number also pastes).
+Keypad opens by default and retains its input across tab changes. Tap the CIDN
+to position the cursor or select digits. The keypad edits at the cursor without
+opening the keyboard. Paste CIDN replaces the number on an explicit tap.
 Choose Contact searches saved Connect contacts by name or CIDN and fills the
 number without starting a call; Call still requires a separate tap. These
 shortcuts replace the unused star/hash positions, with zero in the center.

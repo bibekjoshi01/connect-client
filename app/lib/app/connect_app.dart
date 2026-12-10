@@ -36,7 +36,7 @@ class ConnectApp extends StatefulWidget {
     this.platform,
     this.contactsStore,
     this.recentsStore,
-    this.initialThemeMode = ThemeMode.light,
+    this.initialThemeMode = ThemeMode.system,
     this.themePreferences = const ThemePreferences(),
   });
 

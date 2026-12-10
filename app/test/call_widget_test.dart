@@ -492,10 +492,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(tester, 'close-call');
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
-        '987-654-3210',
-      );
+      expect(find.text('987-654-3210'), findsOneWidget);
     },
   );
 

@@ -36,7 +36,14 @@ void main() {
         ),
       );
 
-      expect(find.byType(Scrollable), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+        findsNothing,
+      );
       expect(find.text('ABC'), findsNothing);
       expect(find.text('+'), findsNothing);
       final eight = find.byKey(const ValueKey('dial-8'));

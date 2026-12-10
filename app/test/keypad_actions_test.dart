@@ -43,8 +43,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('call-id-error')), findsOneWidget);
       expect(
-        tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
-        '1',
+        find.descendant(
+          of: find.byKey(const ValueKey('call-id-display')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
       );
     }
     fails = true;
@@ -63,6 +66,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(dialed, ['9876543210']);
   });
+
+  testWidgets(
+    'tapping a grouped CIDN moves the cursor and keypad edits it in place',
+    (tester) async {
+      final dialed = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(home: NewCallScreen(onDial: dialed.add)),
+      );
+      Future<void> tap(String key) async {
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pump();
+      }
+
+      for (final digit in '0123456789'.split('')) {
+        await tap('dial-$digit');
+      }
+      final editable = tester.state<EditableTextState>(
+        find.byType(EditableText),
+      );
+      final render = editable.renderEditable;
+      final caret = render.getLocalRectForCaret(const TextPosition(offset: 4));
+      await tester.tapAt(render.localToGlobal(caret.center));
+      await tester.pump();
+      expect(editable.widget.controller.selection.baseOffset, 4);
+      await tap('delete-call-id');
+      expect(find.text('013-456-789'), findsOneWidget);
+      await tap('dial-8');
+      expect(find.text('018-345-6789'), findsOneWidget);
+
+      // Replacing a selection works even when the number already has ten digits.
+      editable.widget.controller.selection = const TextSelection(
+        baseOffset: 4,
+        extentOffset: 5,
+      );
+      await tester.pump();
+      await tap('dial-2');
+      expect(find.text('018-245-6789'), findsOneWidget);
+      await tap('start-call');
+      expect(dialed, ['0182456789']);
+    },
+  );
 
   testWidgets(
     'contact search fills CIDN and name without calling; cancel preserves input',

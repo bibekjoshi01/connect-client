@@ -8,7 +8,7 @@ internal class AppearancePreferences(context: Context) {
     private val preferences = context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
     private val modes = setOf("light", "dark", "system")
 
-    fun readTheme(): String = preferences.getString("theme", null)?.takeIf { it in modes } ?: "light"
+    fun readTheme(): String = preferences.getString("theme", null)?.takeIf { it in modes } ?: "system"
 
     fun writeTheme(mode: String?): Boolean =
         mode in modes && preferences.edit().putString("theme", mode).commit()

@@ -42,10 +42,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('dial-9')));
       await tester.pumpAndSettle();
       expect(digits, '0123456789'.split(''));
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
-        '012-345-6789',
-      );
+      expect(find.text('012-345-6789'), findsOneWidget);
       await tester.longPress(find.byKey(const ValueKey('delete-call-id')));
       await tester.pumpAndSettle();
       expect(digits, hasLength(10));

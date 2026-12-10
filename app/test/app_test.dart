@@ -54,18 +54,11 @@ Future<void> enterAccount(WidgetTester tester, {String name = 'alice'}) async {
   await tapVisible(tester, find.byKey(const ValueKey('continue-after-codes')));
 }
 
-Future<void> longPressVisible(WidgetTester tester, Finder finder) async {
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(finder);
-  await tester.pumpAndSettle();
-  await tester.longPress(finder);
-  await tester.pumpAndSettle();
-}
-
 void expectDigits(WidgetTester tester, int count) {
   final text = tester
-      .widget<Text>(find.byKey(const ValueKey('call-id-display')))
-      .data!;
+      .widget<TextField>(find.byKey(const ValueKey('call-id-display')))
+      .controller!
+      .text;
   expect(text.replaceAll(RegExp(r'[^0-9]'), '').length, count);
 }
 
@@ -143,7 +136,11 @@ void main() {
       await tester.pumpWidget(testApp(tester));
       await tester.pumpAndSettle();
       await enterAccount(tester);
-      expect(find.byType(TextField), findsNothing);
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('call-id-display')),
+      );
+      expect(field.keyboardType, TextInputType.none);
+      final paste = find.byKey(const ValueKey('paste-cidn'));
       await dial(tester, '12345');
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(find.text('Enter a 10-digit CIDN.'), findsOneWidget);
@@ -165,35 +162,23 @@ void main() {
       );
       for (final value in ['g' * 32, '${sampleCallId}0', null]) {
         clipboard = value;
-        await longPressVisible(
-          tester,
-          find.byKey(const ValueKey('paste-call-id')),
-        );
+        await tapVisible(tester, paste);
         expect(find.text('Enter a 10-digit CIDN.'), findsOneWidget);
         expectDigits(tester, 5);
       }
       fails = true;
-      await longPressVisible(
-        tester,
-        find.byKey(const ValueKey('paste-call-id')),
-      );
+      await tapVisible(tester, paste);
       expect(find.textContaining('Unable to paste.'), findsOneWidget);
       fails = false;
       clipboard = '  ${sampleCallId.toUpperCase()}  ';
-      await longPressVisible(
-        tester,
-        find.byKey(const ValueKey('paste-call-id')),
-      );
+      await tapVisible(tester, paste);
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(
         find.text('You can’t call yourself. Enter someone else’s CIDN.'),
         findsOneWidget,
       );
       clipboard = '987-654-3210';
-      await longPressVisible(
-        tester,
-        find.byKey(const ValueKey('paste-call-id')),
-      );
+      await tapVisible(tester, paste);
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
       expect(find.text('Calling…'), findsOneWidget);
       expect(find.text('Securing your call…'), findsOneWidget);
@@ -233,10 +218,7 @@ void main() {
       await dial(tester, sampleCallId);
       await dial(tester, '0');
       expectDigits(tester, 10);
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('call-id-display'))).data,
-        '012-345-6789',
-      );
+      expect(find.text('012-345-6789'), findsOneWidget);
       // Switch again before the previous selection animation has finished.
       for (final key in [
         'recents-tab',

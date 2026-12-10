@@ -12,12 +12,12 @@ class ThemePreferences {
   Future<ThemeMode> read() async {
     try {
       return switch (await channel.invokeMethod<String>('readTheme')) {
+        'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
-        'system' => ThemeMode.system,
-        _ => ThemeMode.light,
+        _ => ThemeMode.system,
       };
     } catch (_) {
-      return ThemeMode.light;
+      return ThemeMode.system;
     }
   }
 
