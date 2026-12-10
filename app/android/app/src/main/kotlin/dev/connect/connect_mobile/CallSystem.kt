@@ -35,6 +35,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.*
 
 internal data class SystemCall(
@@ -51,6 +52,12 @@ internal data class SystemCall(
 )
 
 class CallSystem(private val app: ConnectApplication) {
+    private data class IncomingLookup(
+        val id: String,
+        val until: Long,
+        val result: CompletableFuture<SystemCall?>,
+    )
+
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val manager = app.getSystemService(NotificationManager::class.java)
@@ -79,9 +86,10 @@ class CallSystem(private val app: ConnectApplication) {
     private var endpointType = CallEndpointCompat.TYPE_EARPIECE
     private val actionPrefs = app.getSharedPreferences("call_actions", Context.MODE_PRIVATE)
     private val pushEnds = app.getSharedPreferences("call_push_ends", Context.MODE_PRIVATE)
+    private var incomingLookup: IncomingLookup? = null
     private var ringingHint: SystemCall? = actionPrefs.getString("ringing_id", null)?.let { id ->
         val deadline = actionPrefs.getLong("ringing_deadline", 0)
-        if (deadline > System.currentTimeMillis()) SystemCall(id, "Connect", "", true, "ringing", deadline)
+        if (deadline > System.currentTimeMillis()) SystemCall(id, "Incoming call", "", true, "ringing", deadline)
         else null
     }
     private var screenCallId: String? = null
@@ -94,7 +102,10 @@ class CallSystem(private val app: ConnectApplication) {
     internal fun screenReady(id: String?) = id != null && current?.id == id && screenCallId == id
 
     internal fun canShowInApp() =
-        activity != null && app.getSystemService(PowerManager::class.java).isInteractive &&
+        activity != null && canShowCallerName()
+
+    private fun canShowCallerName() =
+        app.getSystemService(PowerManager::class.java).isInteractive &&
             !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     internal fun serviceLost(id: String?) {
@@ -226,7 +237,8 @@ class CallSystem(private val app: ConnectApplication) {
                         else update(
                             SystemCall(
                                 id,
-                                (map["username"] as? String).orEmpty().take(32),
+                                displayName(map["display_name"])
+                                    ?: (map["username"] as? String).orEmpty().take(32),
                                 (map["cidn"] as? String).orEmpty().take(10),
                                 map["incoming"] == true,
                                 state,
@@ -254,6 +266,20 @@ class CallSystem(private val app: ConnectApplication) {
                 }
                 "isForeground" -> result.success(activity != null)
                 "action" -> result.success(takeAction())
+                "incomingLookup" -> result.success(incomingLookup?.let {
+                    mapOf("call_id" to it.id, "until_ms" to it.until)
+                })
+                "incomingCallerDetails" -> {
+                    val lookup = incomingLookup
+                    val id = call.argument<String>("call_id")
+                    val cidn = call.argument<String>("cidn")
+                    val name = displayName(call.argument<String>("display_name"))
+                    if (lookup != null && lookup.id == id && lookup.until > System.currentTimeMillis() &&
+                        name != null && cidn != null && cidn.matches(Regex("[0-9]{10}"))) {
+                        lookup.result.complete(SystemCall(lookup.id, name, cidn, true, "ringing", lookup.until))
+                    }
+                    result.success(null)
+                }
                 "callScreenReady" -> {
                     val id = call.arguments as? String
                     val activeCall = current
@@ -393,6 +419,7 @@ class CallSystem(private val app: ConnectApplication) {
             // Updating a looping ringtone can silence it on some Android releases.
             // Repeat ringing snapshots have no visual changes to publish.
             if (previous.state != call.state || previous.audioActive != call.audioActive ||
+                (ringInApp && previous.name != call.name) ||
                 (!call.incoming && previous.alerted != call.alerted)) {
                 updateServiceNotification(latest)
             }
@@ -836,7 +863,34 @@ class CallSystem(private val app: ConnectApplication) {
         }
     }
 
-    fun showPush(data: Map<String, String>): String {
+    internal fun requestIncomingLookup(
+        data: Map<String, String>,
+        result: CompletableFuture<SystemCall?>,
+    ): Boolean {
+        val id = data["call_id"]?.takeIf(::validId) ?: return false
+        val deadline = pushDeadline(data) ?: return false
+        val now = System.currentTimeMillis()
+        if (data["kind"] != "incoming_call" || deadline <= now || deadline > now + PUSH_WINDOW_MS ||
+            current != null || incomingLookup != null || ringingHint?.id == id ||
+            wasPushEnded(id) || terminal.contains(id) || !canShowCallerName() ||
+            !manager.areNotificationsEnabled()) return false
+        incomingLookup = IncomingLookup(id, minOf(now + CALLER_LOOKUP_MS, deadline), result)
+        channel?.invokeMethod("incomingLookupAvailable", null)
+        return true
+    }
+
+    internal fun finishIncomingLookup(result: CompletableFuture<SystemCall?>) {
+        if (incomingLookup?.result === result) incomingLookup = null
+    }
+
+    private fun pushDeadline(data: Map<String, String>) =
+        runCatching { Instant.parse(data["deadline"]).toEpochMilli() }.getOrNull()
+
+    private fun displayName(value: Any?) = (value as? String)?.trim()?.takeIf {
+        it.isNotEmpty() && it.codePointCount(0, it.length) <= 64 && it.none(Char::isISOControl)
+    }
+
+    internal fun showPush(data: Map<String, String>, caller: SystemCall? = null): String {
         val id = data["call_id"] ?: return "invalid"
         if (!validId(id)) return "invalid"
         if (data["kind"] == "call_ended") {
@@ -848,25 +902,19 @@ class CallSystem(private val app: ConnectApplication) {
         }
         if (data["kind"] != "incoming_call") return "invalid"
         if (current != null || terminal.contains(id) || wasPushEnded(id) || ringingHint?.id == id) return "ignored"
-        val deadline =
-            try {
-                Instant.parse(data["deadline"]).toEpochMilli()
-            } catch (_: Exception) {
-                return "invalid"
-            }
-        if (deadline <= System.currentTimeMillis()) return "expired"
-        if (deadline > System.currentTimeMillis() + PUSH_WINDOW_MS) return "invalid"
-        // Provider wakeups carry no caller identity. Display only a generic
-        // hint; authenticated signaling supplies the real name/CIDN afterward.
-        val cidn = ""
-        val name = "Connect"
+        val deadline = pushDeadline(data) ?: return "invalid"
+        val now = System.currentTimeMillis()
+        if (deadline <= now) return "expired"
+        if (deadline > now + PUSH_WINDOW_MS) return "invalid"
         if (
             !manager.areNotificationsEnabled() ||
                 manager.getNotificationChannel(incomingChannelId)?.importance ==
                     NotificationManager.IMPORTANCE_NONE
         )
             return "notifications_disabled"
-        val call = SystemCall(id, name, cidn, true, "ringing", deadline)
+        // A name can come only from the matching authenticated lookup.
+        val verified = caller?.takeIf { it.id == id && canShowCallerName() }
+        val call = SystemCall(id, verified?.name ?: "Incoming call", verified?.cidn.orEmpty(), true, "ringing", deadline)
         ringingHint?.let { clearHint(it.id) }
         return try {
             manager.notify(CALL_NOTIFICATION_ID, notification(call))
@@ -919,7 +967,7 @@ class CallSystem(private val app: ConnectApplication) {
                 .setContentTitle(person.name)
                 .setContentText(
                     when {
-                        incoming -> "Incoming Connect call"
+                        incoming -> if (call.cidn.isEmpty()) "Connect" else "Incoming call"
                         call.state == "ringing" && call.alerted -> "Ringing…"
                         call.state == "ringing" -> "Calling…"
                         call.state == "connected" -> "Voice call"
@@ -1009,6 +1057,7 @@ class CallSystem(private val app: ConnectApplication) {
 
     companion object {
         const val CALL_NOTIFICATION_ID = 7102
+        internal const val CALLER_LOOKUP_MS = 1_800L
         private const val PUSH_WINDOW_MS = 60_000L
 
         fun validId(id: String) = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(id)

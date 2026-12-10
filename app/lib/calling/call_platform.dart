@@ -47,6 +47,7 @@ class CallPlatform extends ChangeNotifier {
   final MethodChannel _channel;
   CallController? _calls;
   VoiceController? _voice;
+  String? Function(String)? _contactName;
   Map<String, dynamic>? _pending;
   DateTime? _pendingUntil;
   String? _notificationEnd, _readyScreen;
@@ -63,13 +64,20 @@ class CallPlatform extends ChangeNotifier {
   String? _lastSoundUpdate, _pendingSoundKey;
   CallPhase? _soundPhase;
   int _soundSerial = 0;
-  void bind(CallController calls, VoiceController voice) {
+  void bind(
+    CallController calls,
+    VoiceController voice, {
+    String? Function(String)? contactName,
+  }) {
     _calls = calls;
     _voice = voice;
+    _contactName = contactName;
     if (!enabled) return;
     _channel.setMethodCallHandler((event) async {
       if (event.method == 'actionAvailable') {
         await _takeAction();
+      } else if (event.method == 'incomingLookupAvailable') {
+        await _lookupCaller();
       } else if (event.method == 'route') {
         final args = event.arguments;
         if (args is Map &&
@@ -86,6 +94,37 @@ class CallPlatform extends ChangeNotifier {
       }
     });
     unawaited(_takeAction());
+    unawaited(_lookupCaller());
+  }
+
+  String _callerName(CallSnapshot call) =>
+      _contactName?.call(call.peerCidn) ?? call.peerUsername;
+
+  Future<void> _lookupCaller() async {
+    try {
+      final hint = await _channel.invokeMapMethod<String, dynamic>(
+        'incomingLookup',
+      );
+      final id = hint?['call_id'];
+      final until = hint?['until_ms'];
+      if (_disposed || id is! String || !validSignalId(id) || until is! int) {
+        return;
+      }
+      final remaining = until - DateTime.now().millisecondsSinceEpoch;
+      if (remaining <= 0 || remaining > 2000) return;
+      final call = await _calls!.lookupIncoming(
+        id,
+        Duration(milliseconds: remaining),
+      );
+      if (_disposed || call == null) return;
+      await _channel.invokeMethod<void>('incomingCallerDetails', {
+        'call_id': id,
+        'display_name': _callerName(call),
+        'cidn': call.peerCidn,
+      });
+    } catch (_) {
+      // The native deadline preserves a generic alert if lookup fails.
+    }
   }
 
   Future<void> _takeAction() async {
@@ -225,7 +264,7 @@ class CallPlatform extends ChangeNotifier {
     _idleCleared = false;
     _presented = call!.id;
     final key =
-        '${call.id}:${call.version}:${call.phase}:${_voice?.status}:${_calls?.ending}';
+        '${call.id}:${call.version}:${call.phase}:${_voice?.status}:${_calls?.ending}:${_callerName(call)}';
     if (key == _lastUpdate) return;
     _lastUpdate = key;
     unawaited(
@@ -233,6 +272,7 @@ class CallPlatform extends ChangeNotifier {
         () => _channel.invokeMethod<void>('update', {
           'call_id': call.id,
           'username': call.peerUsername,
+          'display_name': _callerName(call),
           'cidn': call.peerCidn,
           'incoming': call.incoming,
           'state': _calls?.ending == true ? 'ended' : call.phase.name,

@@ -29,6 +29,73 @@ class PushApi extends FakeAuthApi {
 
 void main() {
   const channel = MethodChannel('connect/call_system');
+  for (final savedName in ['Saved Contact', null]) {
+    testWidgets(
+      'background caller lookup uses the authenticated invite ($savedName)',
+      (tester) async {
+        final socket = FakeSignalConnection();
+        final calls = CallController(connect: (_) async => socket)
+          ..setForeground(false)
+          ..setSession(testSession());
+        final audio = FakeAudioDevice();
+        final voice = fixtureVoice(calls, () => testSession(), audio: audio);
+        final notifications = <MethodCall>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          notifications.add(call);
+          if (call.method == 'incomingLookup') {
+            return {
+              'call_id': signalCallId,
+              'until_ms': DateTime.now().millisecondsSinceEpoch + 1500,
+            };
+          }
+          return null;
+        });
+        final platform = CallPlatform(channel: channel, enabled: true)
+          ..setForeground(false)
+          ..bind(calls, voice, contactName: (_) => savedName);
+        calls.addListener(platform.update);
+        addTearDown(() {
+          calls.removeListener(platform.update);
+          platform.dispose();
+          voice.dispose();
+          calls.dispose();
+          messenger.setMockMethodCallHandler(channel, null);
+        });
+        Iterable<MethodCall> details() => notifications.where(
+          (call) => call.method == 'incomingCallerDetails',
+        );
+        await tester.pump();
+        socket.event(const SignalEvent(type: 'ready'));
+        socket.event(
+          SignalEvent(
+            type: 'call',
+            call: callSnapshot(
+              incoming: true,
+              id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(details(), isEmpty);
+        socket.event(
+          SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+        );
+        await tester.pump();
+        expect(details().single.arguments, {
+          'call_id': signalCallId,
+          'display_name': savedName ?? 'bob',
+          'cidn': peerCidn,
+        });
+        expect(notifications.where((call) => call.method == 'update'), isEmpty);
+        expect(calls.call, isNull);
+        expect(calls.status, SignalingStatus.offline);
+        expect(socket.commands, isEmpty);
+        expect(audio.starts, 0);
+      },
+    );
+  }
+
   testWidgets('background Answer waits for the restored authenticated invite', (
     tester,
   ) async {

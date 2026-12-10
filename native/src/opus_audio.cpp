@@ -126,10 +126,18 @@ bool OpusJitterBuffer::push(const OpusFrame& frame) noexcept {
   }
   const auto distance = std::uint16_t(frame.sequence - next_);
   if (distance >= 32768) {
-    if (frame.sequence != remote_sequence_ || buffered_ || missed_ < 3) return false;
+    const bool startup_reorder = adaptive_ && !playing_ && missed_ == 0 &&
+                                 std::uint16_t(next_ - frame.sequence) <= target_ &&
+                                 std::uint16_t(remote_sequence_ - frame.sequence) < slots_.size();
+    if (!startup_reorder && (frame.sequence != remote_sequence_ || buffered_ || missed_ < 3))
+      return false;
+    // Before the first frame plays, move the cursor back within the startup
+    // window. Keep the original deadline for starting playout.
     next_ = frame.sequence;
-    waited_ = 0;
-    playing_ = false;
+    if (!startup_reorder) {
+      waited_ = 0;
+      playing_ = false;
+    }
   } else if (distance >= slots_.size()) {
     for (auto& slot : slots_) slot.full = false;
     next_ = frame.sequence;

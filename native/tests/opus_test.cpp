@@ -118,6 +118,24 @@ int main() {
   assert(udp_receiver.render(rendered) == kOpusSamples - kPlayoutAdjustment);
   assert(udp_receiver.quality().frames == 1);
 
+  // The first datagram can arrive out of sequence. Preserve earlier audio
+  // within the startup window, including sequence wrap, without replaying it.
+  OpusJitterBuffer startup_buffer(true);
+  OpusFrame early{}, later{}, first_played{};
+  early.ssrc = later.ssrc = 7;
+  early.sequence = 65535;
+  early.timestamp = 0xfffffe20;
+  later.sequence = 0;
+  later.timestamp = early.timestamp + kOpusSamples;
+  assert(startup_buffer.push(later));
+  assert(startup_buffer.pull(first_played) == PlayoutResult::waiting);
+  assert(startup_buffer.push(early));
+  assert(startup_buffer.pull(first_played) == PlayoutResult::packet);
+  assert(first_played.sequence == early.sequence);
+  assert(!startup_buffer.push(early));
+  assert(startup_buffer.pull(first_played) == PlayoutResult::packet);
+  assert(first_played.sequence == later.sequence);
+
   OpusJitterBuffer changing_buffer(true);
   changing_buffer.update_target(45.0);
   assert(changing_buffer.delay_ms() == 120);

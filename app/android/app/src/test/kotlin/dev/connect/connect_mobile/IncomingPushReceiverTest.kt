@@ -2,6 +2,7 @@ package dev.connect.connect_mobile
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.PowerManager
 import com.google.firebase.messaging.RemoteMessage
 import java.time.Instant
 import org.junit.Assert.*
@@ -51,7 +52,7 @@ class IncomingPushReceiverTest {
         receiver.onMessageReceived(message())
         val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
         assertNotNull(notification)
-        assertEquals("Connect", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Incoming call", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(Notification.CATEGORY_CALL, notification.category)
         assertTrue(notification.flags and Notification.FLAG_INSISTENT != 0)
         assertEquals(0, notification.flags and Notification.FLAG_ONLY_ALERT_ONCE)
@@ -62,6 +63,24 @@ class IncomingPushReceiverTest {
         assertNull(app.audio)
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(1, app.getSharedPreferences("push_diagnostics", 0).getInt("notified", 0))
+    }
+
+    @Test
+    fun matchingAuthenticatedCallerUsesSavedNameInUnlockedNotification() {
+        shadowOf(app.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val caller = SystemCall(callId, "Saved Contact", "9876543210", true, "ringing", 0)
+        assertEquals("notified", app.calls.showPush(message().data, caller))
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
+        assertEquals("Saved Contact", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertNull(app.audio)
+    }
+
+    @Test
+    fun pushCannotSupplyCallerName() {
+        val other = SystemCall("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Other Contact", "9876543210", true, "ringing", 0)
+        assertEquals("notified", app.calls.showPush(message().data + ("display_name" to "Push Name"), other))
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
+        assertEquals("Incoming call", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     }
 
     @Test

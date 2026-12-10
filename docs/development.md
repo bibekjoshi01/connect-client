@@ -305,8 +305,9 @@ calls. Native packets require acknowledged delivery, so a stalled Dart isolate
 cannot keep capture running indefinitely.
 
 Firebase Messaging 26.0.2 delivers data-only high-priority hints with a 30-second
-expiry. `IncomingPushService` only presents a notification; no incoming push boots
-capture or trusts an answer. A notification action needs its private per-call
+expiry. `IncomingPushService` presents an alert. On an unlocked phone it can
+briefly look up the pending invite to label the alert with the local contact name
+or username. A notification action needs its private per-call
 native nonce and a matching live authenticated snapshot. A revoked/replaced session
 cannot adopt an older pending call. Token registration is idempotent, bounded,
 generation-bound and cancelled on logout/disposal. Late end hints only cancel
@@ -360,8 +361,9 @@ failure, so it cannot accidentally trigger recovery or an audio error.
 
 FCM notification presentation completes inside the messaging callback's lifetime.
 A bounded native handoff waits for the main-thread notification task; timeout
-cancels queued work. Cold notification rendering never boots Flutter, opens a
-socket or captures audio. Fixed local outcome counters distinguish displayed,
+cancels queued work. Caller lookup is scoped to the same authenticated ringing
+invite and closes its temporary background socket. Locked phones and expired
+lookups use a generic alert. Fixed local outcome counters distinguish displayed,
 expired, blocked and failed presentation without retaining payloads or identities.
 `make android-check` runs callback lifetime, timeout and failure tests plus app lint.
 

@@ -7,6 +7,8 @@ import '../auth/auth_models.dart';
 import 'signaling_models.dart';
 import 'signaling_transport.dart';
 
+typedef _LookedUpCall = ({CallSnapshot call, int epoch});
+
 /// Owns one foreground connection and one server-authoritative call. No command
 /// retries, media state, audio timers, or background-delivery promises live here.
 class CallController extends ChangeNotifier {
@@ -35,6 +37,7 @@ class CallController extends ChangeNotifier {
   int? _callSnapshotEpoch;
   bool _foreground = true;
   String? _notificationWakeCallId;
+  ({String id, Completer<_LookedUpCall?> result})? _incomingLookup;
   bool _disposed = false;
   SignalingStatus _status = SignalingStatus.offline;
   CallSnapshot? _call;
@@ -63,6 +66,9 @@ class CallController extends ChangeNotifier {
       _session = session;
       return;
     }
+    if (_incomingLookup case final lookup? when _session != null) {
+      if (!lookup.result.isCompleted) lookup.result.complete(null);
+    }
     _session = session;
     _cancelResume();
     _resetTransport();
@@ -76,7 +82,7 @@ class CallController extends ChangeNotifier {
   void setForeground(bool value) {
     if (_disposed || _foreground == value) return;
     _foreground = value;
-    if (!value && _notificationWakeCallId == null) {
+    if (!value && _notificationWakeCallId == null && _incomingLookup == null) {
       _lost('disconnected', checkSession: false);
     } else {
       reconnect();
@@ -90,7 +96,7 @@ class CallController extends ChangeNotifier {
     _notificationWakeCallId = callId;
     if (callId != null) {
       if (!_foreground) reconnect();
-    } else if (!_foreground) {
+    } else if (!_foreground && _incomingLookup == null) {
       _cancelResume();
       _resetTransport();
       if (_call?.ended == false) _call = _call!.end('disconnected');
@@ -98,9 +104,57 @@ class CallController extends ChangeNotifier {
     }
   }
 
+  bool _matchesIncoming(CallSnapshot value, String id) =>
+      value.id == id &&
+      value.incoming &&
+      value.phase == CallPhase.ringing &&
+      value.deadline?.isAfter(DateTime.now()) == true;
+
+  /// Restore only a matching ringing snapshot for a notification title.
+  /// Background lookups do not publish a call or send commands.
+  Future<CallSnapshot?> lookupIncoming(String id, Duration timeout) async {
+    if (_disposed || _incomingLookup != null || timeout <= Duration.zero) {
+      return null;
+    }
+    final known = _call;
+    if (known != null && !known.ended) {
+      return hasCurrentCallSnapshot && _matchesIncoming(known, id)
+          ? known
+          : null;
+    }
+    final lookup = (id: id, result: Completer<_LookedUpCall?>());
+    _incomingLookup = lookup;
+    reconnect();
+    CallSnapshot? value;
+    try {
+      final matched = await lookup.result.future.timeout(
+        timeout,
+        onTimeout: () => null,
+      );
+      if (matched?.epoch == _epoch) value = matched?.call;
+      return value != null && _matchesIncoming(value, id) ? value : null;
+    } finally {
+      _incomingLookup = null;
+      if (!_disposed) {
+        if (!_foreground && _notificationWakeCallId == null) {
+          _resetTransport();
+          _emit();
+        } else if (value != null &&
+            _status == SignalingStatus.ready &&
+            !hasCurrentCallSnapshot &&
+            _matchesIncoming(value, id)) {
+          // Foreground or Decline can take over a lookup's authenticated socket.
+          _snapshot(value);
+        }
+      }
+    }
+  }
+
   void reconnect() {
     if (_disposed ||
-        (!_foreground && _notificationWakeCallId == null) ||
+        (!_foreground &&
+            _notificationWakeCallId == null &&
+            _incomingLookup == null) ||
         _session == null ||
         _status != SignalingStatus.offline) {
       return;
@@ -220,6 +274,17 @@ class CallController extends ChangeNotifier {
     }
     if (value.peerCidn == _session?.profile.cidn) {
       _lost('unavailable');
+      return;
+    }
+    final lookup = _incomingLookup;
+    if (lookup != null && value.id == lookup.id && !lookup.result.isCompleted) {
+      lookup.result.complete(
+        _matchesIncoming(value, lookup.id)
+            ? (call: value, epoch: _epoch)
+            : null,
+      );
+    }
+    if (!_foreground && _notificationWakeCallId == null && lookup != null) {
       return;
     }
     final previous = _call;
@@ -454,6 +519,10 @@ class CallController extends ChangeNotifier {
   }
 
   void _lost(String reason, {bool checkSession = true}) {
+    final lookup = _incomingLookup;
+    if (lookup != null && !lookup.result.isCompleted) {
+      lookup.result.complete(null);
+    }
     _cancelResume();
     _resetTransport();
     if (_call != null && !_call!.ended) _call = _call!.end(reason);
@@ -469,6 +538,10 @@ class CallController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    final lookup = _incomingLookup;
+    if (lookup != null && !lookup.result.isCompleted) {
+      lookup.result.complete(null);
+    }
     _cancelResume();
     _resetTransport();
     _session = null;

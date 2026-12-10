@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class IncomingPushService : FirebaseMessagingService() {
     private val main = Handler(Looper.getMainLooper())
@@ -11,13 +13,6 @@ class IncomingPushService : FirebaseMessagingService() {
         PushHandoff(
             { Looper.myLooper() == Looper.getMainLooper() },
             { main.post(it) },
-            { main.removeCallbacks(it) },
-        )
-
-    private val foregroundHandoff =
-        PushHandoff(
-            { Looper.myLooper() == Looper.getMainLooper() },
-            { main.postDelayed(it, 1000) },
             { main.removeCallbacks(it) },
         )
 
@@ -32,23 +27,37 @@ class IncomingPushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val app = application as ConnectApplication
         // Returning before this task runs releases FCM's process/wake protection.
-        // Presentation precedes the bounded receipt; no Flutter startup or mic.
+        // A short authenticated lookup can label the alert. Keep the callback
+        // alive until the alert is posted and its receipt has been sent.
         val data = message.data
         if (data["kind"] == "incoming_call" &&
             message.originalPriority == RemoteMessage.PRIORITY_HIGH &&
             message.priority != RemoteMessage.PRIORITY_HIGH
         ) app.calls.recordPush("priority_lowered")
-        var preferInApp = false
-        if (data["kind"] == "incoming_call") {
-            handoff.run(timeoutMillis = 500) {
-                preferInApp = app.calls.currentId() == null && app.calls.canShowInApp()
+        val lookup = CompletableFuture<SystemCall?>()
+        var requested = false
+        if (data["kind"] == "incoming_call" && Looper.myLooper() != Looper.getMainLooper()) {
+            val handedOff = handoff.run(timeoutMillis = 500) {
+                requested = app.calls.requestIncomingLookup(data, lookup)
+                if (requested) app.flutterEngine()
             }
+            requested = handedOff && requested
         }
-        // A foreground socket can deliver this call at the same time as FCM.
-        // Give its in-app prompt priority while keeping a bounded push fallback.
-        val delivery = if (preferInApp) foregroundHandoff else handoff
+        val caller = if (requested) {
+            try {
+                lookup.get(CallSystem.CALLER_LOOKUP_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                null
+            } catch (_: Exception) {
+                null
+            }
+        } else null
         var outcome = "presentation_failed"
-        val completed = delivery.run { outcome = app.calls.showPush(data) }
+        val completed = handoff.run {
+            app.calls.finishIncomingLookup(lookup)
+            outcome = app.calls.showPush(data, caller)
+        }
         app.calls.recordPush(if (completed) outcome else "presentation_failed")
         if (completed && outcome == "notified") {
             // A bounded native HTTPS receipt completes within this FCM callback;

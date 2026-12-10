@@ -484,6 +484,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
           const _CallQualityReporting(),
           const SectionLabel('Your Account'),
           const SurfaceCard(

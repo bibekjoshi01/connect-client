@@ -100,7 +100,8 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
           connect: MediaTransport(_auth.api.baseUrl).connect,
           session: () => _auth.session,
         );
-    _platform = (widget.platform ?? CallPlatform())..bind(_calls, _voice);
+    _platform = (widget.platform ?? CallPlatform())
+      ..bind(_calls, _voice, contactName: (cidn) => _contacts?.nameFor(cidn));
     _voice.addListener(_voiceChanged);
     _calls.addListener(_callsChanged);
     _auth.addListener(_changed);
@@ -261,7 +262,10 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
               widget.contactsStore?.call(_auth.api.origin, account) ??
                   SecureContactsStore(_auth.api.origin, account),
             );
-      if (_contacts != null) unawaited(_contacts!.load());
+      if (_contacts != null) {
+        unawaited(_contacts!.load());
+        _contacts!.addListener(_platform.update);
+      }
     }
     _calls.setSession(_auth.initializing || codes ? null : _auth.session);
     unawaited(
