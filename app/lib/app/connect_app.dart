@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../calling/call_controller.dart';
 import '../calling/call_platform.dart';
+import '../calling/call_quality.dart';
 import '../calling/audio_device.dart';
 import '../calling/media_transport.dart';
 import '../calling/voice_controller.dart';
@@ -127,14 +128,14 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
 
   void _callsChanged() {
     if (!mounted) return;
+    _platform.update();
     if (!_inForeground &&
         (_calls.call == null || _calls.call!.ended) &&
         _calls.status != SignalingStatus.offline) {
       _calls.setForeground(false);
     }
-    _platform.update();
     _trackCall();
-    if (_calls.call != null && !_callRouteVisible) {
+    if (_inForeground && _calls.call != null && !_callRouteVisible) {
       _callRouteVisible = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -146,11 +147,29 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         unawaited(
           navigator
               .push<void>(
-                MaterialPageRoute(
-                  builder: (_) => CallScreen(
-                    calls: _calls,
-                    voice: _voice,
-                    contacts: _contacts,
+                PageRouteBuilder(
+                  transitionDuration: Duration.zero,
+                  reverseTransitionDuration: Duration.zero,
+                  pageBuilder: (_, _, _) => ListenableBuilder(
+                    listenable: _calls,
+                    builder: (context, _) {
+                      final id = _calls.call?.id;
+                      if (id != null && _calls.call?.ended == false) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (context.mounted &&
+                              _calls.call?.id == id &&
+                              _calls.call?.ended == false &&
+                              !_calls.ending) {
+                            _platform.callScreenReady(id);
+                          }
+                        });
+                      }
+                      return CallScreen(
+                        calls: _calls,
+                        voice: _voice,
+                        contacts: _contacts,
+                      );
+                    },
                   ),
                 ),
               )
@@ -172,9 +191,12 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     if (tracked != null &&
         (!live ||
             call.peerCidn != tracked.cidn ||
-            call.incoming != tracked.incoming)) {
+            call.incoming != tracked.incoming ||
+            (tracked.id != null && call.id != tracked.id))) {
       _tracked = null;
       final answeredAt = tracked.answeredAt;
+      final quality = _voice.qualityFor(tracked.id);
+      if (quality != null) unawaited(_reportCallQuality(quality));
       unawaited(
         _recents?.add(
           CallRecord(
@@ -196,11 +218,21 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       incoming: call.incoming,
       startedAt: DateTime.now(),
     );
+    current.id ??= call.id;
     if (call.peerUsername.isNotEmpty && call.peerUsername.length <= 64) {
       current.username = call.peerUsername;
     }
     if (call.phase == CallPhase.accepted || call.phase == CallPhase.connected) {
       current.answeredAt ??= DateTime.now();
+    }
+  }
+
+  Future<void> _reportCallQuality(CallQuality quality) async {
+    if (!await const CallQualityPreferences().read() || !mounted) return;
+    try {
+      await _auth.api.submitCallQuality(quality.report);
+    } catch (_) {
+      // An optional anonymous submission must not affect call history or retry.
     }
   }
 
@@ -258,6 +290,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     final call = _calls.call;
     if (value || call == null || call.ended) _calls.setForeground(value);
     if (value) {
+      if (call != null && !call.ended) _callsChanged();
       unawaited(_auth.validateSession());
       unawaited(_platform.session(_auth.session, _auth.api));
     }
@@ -403,6 +436,7 @@ class _TrackedCall {
   final bool incoming;
   final DateTime startedAt;
   String username = '';
+  String? id;
   DateTime? answeredAt;
 }
 
@@ -479,6 +513,8 @@ class _AppHomeState extends State<_AppHome> with WidgetsBindingObserver {
             flags['notifications'] == false ||
             flags['incoming_channel'] == false ||
             flags['microphone'] == false ||
+            (flags['full_screen_settings'] == true &&
+                flags['full_screen'] == false) ||
             flags['background_restricted'] == true;
       });
     }

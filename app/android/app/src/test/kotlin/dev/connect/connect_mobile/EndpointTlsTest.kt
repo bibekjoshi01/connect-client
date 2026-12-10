@@ -42,25 +42,43 @@ class EndpointTlsTest {
         override fun remember(fingerprint: String) { check(fingerprint); expected = fingerprint }
         override fun verified(fingerprint: String) = false
     }
-    private class Link(reverseId: String = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", pin: Pins = Pins(), protocol: String? = null, remoteOrigin: String = "https://connect.test") {
+    private class Link(
+        reverseId: String = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        pin: Pins = Pins(),
+        protocol: String? = null,
+        remoteOrigin: String = "https://connect.test",
+        adaptiveA: Boolean = false,
+        adaptiveB: Boolean = false,
+        interactive: Boolean = false,
+    ) {
         val aWire = ArrayDeque<ByteArray>()
         val bWire = ArrayDeque<ByteArray>()
         val received = mutableListOf<ByteArray>()
+        val reports = mutableListOf<Int>()
+        val delayReports = mutableListOf<Pair<Int, Int>>()
+        val controls = mutableListOf<Int>()
+        var aProfile: OpusProfile? = null
+        var bProfile: OpusProfile? = null
         val captured = mutableListOf<ByteArray>()
         var aReady = false
         var bReady = false
         private val bPin = Pins()
         val a = EndpointTls(endpointEngine(first.first, pin, false).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
             CallBinding("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "0123456789", "9876543210", "https://connect.test"), pin,
-            { aWire.add(it); captured.add(it.clone()) }, { fp, verified, code ->
+            { aWire.add(it); captured.add(it.clone()) }, { fp, verified, code, profile ->
+                aProfile = profile
                 assertNull(code) // Host JDK has no Android platform exporter.
                 assertEquals(second.second, fp); assertFalse(verified); aReady = true
-            }, { true })
+            }, { true }, supportAdaptiveOpus = adaptiveA || interactive,
+            feedback = { missing, jitter, rtt -> reports.add(missing); delayReports.add(jitter to rtt) },
+            supportInteractive = interactive)
         val b = EndpointTls(endpointEngine(second.first, bPin, true).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
             CallBinding(reverseId, "9876543210", "0123456789", remoteOrigin), bPin,
-            { bWire.add(it); captured.add(it.clone()) }, { fp, _, _ ->
+            { bWire.add(it); captured.add(it.clone()) }, { fp, _, _, profile ->
+                bProfile = profile
                 assertEquals(first.second, fp); bReady = true
-            }, { received.add(it); true })
+            }, { received.add(it); true }, supportAdaptiveOpus = adaptiveB || interactive,
+            supportInteractive = interactive, control = { type, _ -> controls.add(type) })
         fun start() { b.begin(); a.begin(); drain() }
         fun drain() {
             repeat(100) {
@@ -91,6 +109,55 @@ class EndpointTlsTest {
         assertFalse(link.captured.any { bytes -> bytes.toList().windowed(audio.size).any { it == audio.toList() } })
         link.a.close(); link.b.close()
     }
+    @Test fun adaptiveProfileUsesAuthenticatedFeedbackAndAllThreePacketSizes() {
+        val link = Link(adaptiveA = true, adaptiveB = true)
+        link.start()
+        assertEquals(OpusProfile.ADAPTIVE, link.aProfile)
+        assertEquals(OpusProfile.ADAPTIVE, link.bProfile)
+        for (size in listOf(52, 72, 92)) link.a.send(ByteArray(size))
+        link.b.sendFeedback(8)
+        link.drain()
+        assertEquals(listOf(52, 72, 92), link.received.map { it.size })
+        assertEquals(listOf(8), link.reports)
+        assertThrows(Exception::class.java) { link.b.sendFeedback(51) }
+        assertThrows(Exception::class.java) { link.a.send(ByteArray(80)) }
+        link.a.close(); link.b.close()
+    }
+
+    @Test fun interactiveProfileProtectsIceControlAndKeepsRelayAudioAvailable() {
+        val link = Link(interactive = true)
+        assertThrows(Exception::class.java) { link.a.sendControl(UDP_READY) }
+        link.start()
+        assertEquals(OpusProfile.INTERACTIVE, link.aProfile)
+        assertEquals(OpusProfile.INTERACTIVE, link.bProfile)
+        link.a.sendControl(ICE_DESCRIPTION, "fixture-ice-description".toByteArray())
+        link.a.sendControl(UDP_READY)
+        link.a.sendControl(USE_RELAY)
+        link.b.sendFeedback(3, 27, 180)
+        link.a.send(ByteArray(112))
+        link.drain()
+        assertEquals(listOf(ICE_DESCRIPTION, UDP_READY, USE_RELAY), link.controls)
+        assertEquals(listOf(3), link.reports)
+        assertEquals(listOf(27 to 180), link.delayReports)
+        assertEquals(112, link.received.single().size)
+        link.a.close(); link.b.close()
+    }
+
+    @Test fun eitherLegacyEndpointKeepsTheOriginalAuthenticatedProfile() {
+        for (adaptiveCaller in listOf(false, true)) {
+            val link = Link(adaptiveA = adaptiveCaller, adaptiveB = !adaptiveCaller)
+            link.start()
+            assertEquals(OpusProfile.COMPATIBLE, link.aProfile)
+            assertEquals(OpusProfile.COMPATIBLE, link.bProfile)
+            assertThrows(Exception::class.java) { link.b.sendFeedback(0) }
+            assertThrows(Exception::class.java) { link.a.send(ByteArray(52)) }
+            link.a.send(ByteArray(OPUS_PACKET_BYTES))
+            link.drain()
+            assertEquals(1, link.received.size)
+            link.a.close(); link.b.close()
+        }
+    }
+
     @Test fun rememberedPeerKeyCannotBeSilentlyReplaced() {
         val link = Link(pin = Pins("0".repeat(64)))
         assertThrows(Exception::class.java) { link.start() }

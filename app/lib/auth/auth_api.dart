@@ -64,10 +64,15 @@ class AuthApi {
   final Duration timeout;
   String get origin => baseUrl.origin;
 
+  Future<void> submitCallQuality(Map<String, Object?> report) async {
+    if (baseUrl.scheme != 'https') return;
+    await _request('POST', '/v1/call-quality', body: report, expected: 204);
+  }
+
   Future<Map<String, dynamic>> _request(
     String method,
     String path, {
-    Map<String, String>? body,
+    Map<String, Object?>? body,
     String? token,
     required int expected,
   }) async {

@@ -21,11 +21,12 @@ CallRecord entry(
   int minute, {
   String cidn = '9876543210',
   String username = 'bob',
+  bool incoming = true,
   bool answered = false,
 }) => CallRecord(
   cidn: cidn,
   username: username,
-  incoming: true,
+  incoming: incoming,
   answered: answered,
   at: DateTime(2026, 12, 9, 9, minute),
   seconds: answered ? 60 : 0,
@@ -102,18 +103,19 @@ void main() {
   });
 
   testWidgets(
-    'consecutive calls share a counted row and group deletion keeps other runs',
+    'a row with 14 calls counts as one selection and keeps other runs',
     (tester) async {
-      final latest = entry(45), previous = entry(44), older = entry(42);
-      final other = entry(43, cidn: '1234567890', username: 'alice');
-      final store = MemoryRecentsStore([latest, previous, other, older]);
+      final run = [for (var minute = 45; minute >= 32; minute--) entry(minute)];
+      final latest = run.first, previous = run[1], older = entry(30);
+      final other = entry(31, cidn: '1234567890', username: 'alice');
+      final store = MemoryRecentsStore([...run, other, older]);
       final (recents, calls) = await mountHistory(tester, store);
       expect(rowFor(latest), findsOneWidget);
       expect(rowFor(previous), findsNothing);
       expect(rowFor(other), findsOneWidget);
       expect(rowFor(older), findsOneWidget);
-      expect(find.text(' (2)'), findsOneWidget);
-      expect(recents.records, hasLength(4));
+      expect(find.text(' (14)'), findsOneWidget);
+      expect(recents.records, hasLength(16));
       await tester.tap(rowFor(latest));
       await tester.pumpAndSettle();
       expect(find.text('Call @bob?'), findsOneWidget);
@@ -122,9 +124,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(rowFor(latest));
       await tester.pumpAndSettle();
-      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('delete-selected-recents')));
       await tester.pumpAndSettle();
+      expect(
+        find.textContaining('This will remove 14 call entries.'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('confirm-action')));
       await tester.pumpAndSettle();
       expect(recents.records, [other, older]);
@@ -133,12 +139,71 @@ void main() {
     },
   );
 
+  testWidgets('the same contact has a separate row for each call outcome', (
+    tester,
+  ) async {
+    final missed = entry(45), previousMissed = entry(44);
+    final incoming = entry(43, answered: true);
+    final outgoing = entry(42, incoming: false, answered: true);
+    final unanswered = entry(41, incoming: false);
+    final store = MemoryRecentsStore([
+      missed,
+      previousMissed,
+      incoming,
+      outgoing,
+      unanswered,
+    ]);
+    await mountHistory(tester, store);
+
+    expect(rowFor(previousMissed), findsNothing);
+    expect(
+      find.descendant(of: rowFor(missed), matching: find.text(' (2)')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: rowFor(missed), matching: find.text('Missed')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: rowFor(incoming),
+        matching: find.byIcon(Icons.south_west_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: rowFor(outgoing),
+        matching: find.byIcon(Icons.north_east_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: rowFor(unanswered),
+        matching: find.text('Not answered'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.longPress(rowFor(missed));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tester.tap(rowFor(outgoing));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('delete-selected-recents')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-action')));
+    await tester.pumpAndSettle();
+    expect(await store.read(), [incoming, unanswered]);
+  });
+
   testWidgets(
     'search and missed filters cannot merge runs across a hidden caller',
     (tester) async {
-      final latest = entry(45, answered: true),
-          previous = entry(44),
-          older = entry(42);
+      final answered = entry(46, answered: true);
+      final latest = entry(45), previous = entry(44), older = entry(42);
       final other = entry(
         43,
         cidn: '1234567890',
@@ -147,13 +212,14 @@ void main() {
       );
       await mountHistory(
         tester,
-        MemoryRecentsStore([latest, previous, other, older]),
+        MemoryRecentsStore([answered, latest, previous, other, older]),
       );
       await tester.enterText(
         find.byKey(const ValueKey('search-recents')),
         'bob',
       );
       await tester.pumpAndSettle();
+      expect(rowFor(answered), findsOneWidget);
       expect(rowFor(latest), findsOneWidget);
       expect(rowFor(older), findsOneWidget);
       expect(rowFor(other), findsNothing);
@@ -161,10 +227,12 @@ void main() {
       expect(find.text(' (3)'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('filter-missed')));
       await tester.pumpAndSettle();
-      expect(rowFor(previous), findsOneWidget);
+      expect(rowFor(answered), findsNothing);
+      expect(rowFor(latest), findsOneWidget);
+      expect(rowFor(previous), findsNothing);
       expect(rowFor(older), findsOneWidget);
-      expect(rowFor(latest), findsNothing);
-      expect(find.text(' (2)'), findsNothing);
+      expect(find.text(' (2)'), findsOneWidget);
+      expect(find.text(' (3)'), findsNothing);
     },
   );
 
@@ -176,11 +244,11 @@ void main() {
       final (recents, calls) = await mountHistory(tester, store);
       await tester.longPress(rowFor(latest));
       await tester.pumpAndSettle();
-      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
       await recents.add(newCall);
       await tester.pumpAndSettle();
       expect(find.text(' (3)'), findsOneWidget);
-      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
       expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isNull);
       await tester.tap(find.byKey(const ValueKey('delete-selected-recents')));
       await tester.pumpAndSettle();

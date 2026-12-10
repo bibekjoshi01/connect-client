@@ -11,7 +11,8 @@ using namespace connect_rtc;
 struct Engine {
   std::mutex mu;
   OpusPipeline pipeline;
-  Engine(std::uint32_t ssrc, std::uint16_t seq, std::uint32_t stamp) : pipeline(ssrc, seq, stamp) {}
+  Engine(std::uint32_t ssrc, std::uint16_t seq, std::uint32_t stamp, OpusProfile profile)
+      : pipeline(ssrc, seq, stamp, profile) {}
 };
 std::mutex registry_mutex;
 std::unordered_map<jlong, std::shared_ptr<Engine>> engines;
@@ -22,16 +23,17 @@ std::shared_ptr<Engine> lookup(jlong handle) {
   return it == engines.end() ? nullptr : it->second;
 }
 }  // namespace
-extern "C" JNIEXPORT jlong JNICALL Java_dev_connect_connect_1mobile_NativeVoice_create(
-    JNIEnv*, jclass, jlong ssrc, jint seq, jlong stamp) {
+extern "C" JNIEXPORT jlong JNICALL Java_dev_connect_connect_1mobile_NativeVoice_createPipeline(
+    JNIEnv*, jclass, jlong ssrc, jint seq, jlong stamp, jint profile) {
   if (ssrc <= 0 || ssrc > 0xffffffffLL || seq < 0 || seq > 65535 || stamp < 0 ||
-      stamp > 0xffffffffLL)
+      stamp > 0xffffffffLL || profile < 0 || profile > 2)
     return 0;
   std::lock_guard lock(registry_mutex);
   if (engines.size() >= 2 || next_handle == INT64_MAX) return 0;
   const auto handle = next_handle++;
   try {
-    engines.emplace(handle, std::make_shared<Engine>(ssrc, seq, stamp));
+    engines.emplace(handle,
+                    std::make_shared<Engine>(ssrc, seq, stamp, static_cast<OpusProfile>(profile)));
   } catch (...) {
     return 0;
   }
@@ -45,36 +47,73 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_connect_connect_1mobile_NativeV
   env->GetShortArrayRegion(samples, 0, kOpusSamples, pcm.data());
   if (env->ExceptionCheck()) return nullptr;
   OpusPacket packet{};
+  jsize size;
   {
     std::lock_guard lock(engine->mu);
-    if (!engine->pipeline.capture(pcm, muted, packet)) return nullptr;
+    size = static_cast<jsize>(engine->pipeline.capture(pcm, muted, packet));
   }
-  auto result = env->NewByteArray(kOpusPacket);
+  if (!size) return nullptr;
+  auto result = env->NewByteArray(size);
   if (result != nullptr)
-    env->SetByteArrayRegion(result, 0, kOpusPacket, reinterpret_cast<const jbyte*>(packet.data()));
+    env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte*>(packet.data()));
   return result;
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_connect_connect_1mobile_NativeVoice_receive(
-    JNIEnv* env, jclass, jlong handle, jbyteArray bytes) {
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_connect_connect_1mobile_NativeVoice_receiveAt(
+    JNIEnv* env, jclass, jlong handle, jbyteArray bytes, jlong arrival) {
   const auto engine = lookup(handle);
-  if (!engine || bytes == nullptr || env->GetArrayLength(bytes) != kOpusPacket) return false;
+  if (!engine || bytes == nullptr) return false;
+  const auto size = env->GetArrayLength(bytes);
+  if (size <= 12 || size > static_cast<jsize>(kOpusPacket)) return false;
   OpusPacket packet{};
-  env->GetByteArrayRegion(bytes, 0, kOpusPacket, reinterpret_cast<jbyte*>(packet.data()));
+  env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(packet.data()));
   if (env->ExceptionCheck()) return false;
   std::lock_guard lock(engine->mu);
-  return engine->pipeline.receive(packet);
+  return engine->pipeline.receive(std::span(packet).first(size),
+                                  arrival > 0 ? static_cast<uint64_t>(arrival) : 0);
 }
 extern "C" JNIEXPORT jshortArray JNICALL
 Java_dev_connect_connect_1mobile_NativeVoice_playout(JNIEnv* env, jclass, jlong handle) {
   const auto engine = lookup(handle);
   if (!engine) return nullptr;
-  OpusPcm pcm{};
+  OpusPlayout pcm{};
+  jsize size;
   {
     std::lock_guard lock(engine->mu);
-    engine->pipeline.playout(pcm);
+    size = static_cast<jsize>(engine->pipeline.render(pcm));
   }
-  auto result = env->NewShortArray(kOpusSamples);
-  if (result != nullptr) env->SetShortArrayRegion(result, 0, kOpusSamples, pcm.data());
+  auto result = env->NewShortArray(size);
+  if (result != nullptr) env->SetShortArrayRegion(result, 0, size, pcm.data());
+  return result;
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_connect_connect_1mobile_NativeVoice_takeFeedback(JNIEnv*, jclass, jlong handle) {
+  const auto engine = lookup(handle);
+  if (!engine) return -1;
+  std::lock_guard lock(engine->mu);
+  return engine->pipeline.take_feedback();
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_connect_connect_1mobile_NativeVoice_applyFeedback(
+    JNIEnv*, jclass, jlong handle, jint missing_frames, jint jitter, jint rtt) {
+  const auto engine = lookup(handle);
+  if (!engine || missing_frames < 0 || jitter < 0) return false;
+  std::lock_guard lock(engine->mu);
+  return engine->pipeline.apply_feedback(static_cast<unsigned>(missing_frames),
+                                         static_cast<unsigned>(jitter), rtt);
+}
+extern "C" JNIEXPORT jintArray JNICALL
+Java_dev_connect_connect_1mobile_NativeVoice_quality(JNIEnv* env, jclass, jlong handle) {
+  const auto engine = lookup(handle);
+  if (!engine) return nullptr;
+  OpusQuality stats;
+  {
+    std::lock_guard lock(engine->mu);
+    stats = engine->pipeline.quality();
+  }
+  const jint values[] = {static_cast<jint>(stats.frames), static_cast<jint>(stats.missing),
+                         static_cast<jint>(stats.jitter_ms), static_cast<jint>(stats.buffer_ms),
+                         static_cast<jint>(stats.concealed)};
+  const auto result = env->NewIntArray(5);
+  if (result) env->SetIntArrayRegion(result, 0, 5, values);
   return result;
 }
 extern "C" JNIEXPORT void JNICALL Java_dev_connect_connect_1mobile_NativeVoice_close(JNIEnv*,

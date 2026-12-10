@@ -49,6 +49,9 @@ class CallPlatform extends ChangeNotifier {
   VoiceController? _voice;
   Map<String, dynamic>? _pending;
   DateTime? _pendingUntil;
+  String? _notificationEnd, _readyScreen;
+  Timer? _notificationEndTimer;
+  bool get notificationEndPending => _notificationEnd != null;
   String? _lastUpdate, _token, _presented;
   AccountSession? _session;
   AuthApi? _api;
@@ -96,6 +99,25 @@ class CallPlatform extends ChangeNotifier {
             'open',
             'platform_error',
           }.contains(value['action'])) {
+        final wakeUntil =
+            int.tryParse(value['wake_until_ms'] as String? ?? '') ?? 0;
+        if (value['action'] == 'end' && wakeUntil > 0) {
+          final id = value['call_id'] as String;
+          final remaining = wakeUntil - DateTime.now().millisecondsSinceEpoch;
+          if (remaining <= 0 || remaining > 8000 || _notificationEnd != null) {
+            return;
+          }
+          _notificationEnd = id;
+          _notificationEndTimer = Timer(
+            Duration(milliseconds: remaining),
+            _finishNotificationEnd,
+          );
+          _pending = value;
+          _pendingUntil = DateTime.fromMillisecondsSinceEpoch(wakeUntil);
+          _calls!.setNotificationWake(id);
+          processAction();
+          return;
+        }
         final previous = _pending;
         // The full-screen/content "open" intent can follow an explicit Answer.
         // Preserve consent until fresh signaling can act on it; End still wins.
@@ -118,12 +140,40 @@ class CallPlatform extends ChangeNotifier {
     _ => 1,
   };
 
+  void _finishNotificationEnd() {
+    final id = _notificationEnd;
+    if (id == null) return;
+    _notificationEnd = null;
+    _notificationEndTimer?.cancel();
+    if (_pending?['call_id'] == id) _pending = null;
+    _calls!.setNotificationWake(null);
+    unawaited(
+      _quiet(() => _channel.invokeMethod<void>('notificationEndFinished', id)),
+    );
+  }
+
+  void callScreenReady(String id) {
+    if (!enabled || _disposed || _readyScreen == id) return;
+    _readyScreen = id;
+    unawaited(_quiet(() => _channel.invokeMethod<void>('callScreenReady', id)));
+  }
+
   void processAction() {
     if (_disposed) return;
     if (_pendingUntil?.isBefore(DateTime.now()) == true) _pending = null;
     final call = _calls?.call, action = _pending;
-    if (call == null || action == null || action['call_id'] != call.id) return;
-    if (action['action'] == 'answer' && !_calls!.hasCurrentCallSnapshot) return;
+    if (call == null) return;
+    if (call.id == _notificationEnd &&
+        call.ended &&
+        _calls!.hasCurrentCallSnapshot) {
+      _finishNotificationEnd();
+      return;
+    }
+    if (action == null || action['call_id'] != call.id) return;
+    if ((action['action'] == 'answer' || action['action'] == 'end') &&
+        !_calls!.hasCurrentCallSnapshot) {
+      return;
+    }
     if (call.ended) {
       _pending = null;
       return;
@@ -157,7 +207,11 @@ class CallPlatform extends ChangeNotifier {
 
   void update() {
     if (_disposed || !enabled) return;
+    // Headless notification actions use signaling without presenting restored
+    // incoming calls or starting handset audio.
+    final headlessAction = !_foreground && notificationEndPending;
     processAction();
+    if (headlessAction) return;
     _updateSounds();
     final call = _calls?.call;
     if (call?.id == null) {
@@ -291,13 +345,16 @@ class CallPlatform extends ChangeNotifier {
     _session = current;
     _api = api;
     if (current?.token != _token) {
-      if (_token != null) _pending = null;
+      if (_token != null) {
+        _pending = null;
+        _finishNotificationEnd();
+      }
       _clearSounds();
       _token = current?.token;
       _invalidateRegistration();
       _idleCleared = false;
       if (current == null) {
-        _pending = null;
+        if (!notificationEndPending) _pending = null;
         _endPresentation();
         unawaited(_quiet(() => _channel.invokeMethod<void>('verifiedIdle')));
         _registrationState(PushRegistrationState.signedOut);
@@ -491,6 +548,7 @@ class CallPlatform extends ChangeNotifier {
     if (enabled) _clearSounds();
     _endPresentation();
     _disposed = true;
+    _notificationEndTimer?.cancel();
     _invalidateRegistration();
     _pending = null;
     _token = null;

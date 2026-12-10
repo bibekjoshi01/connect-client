@@ -78,7 +78,7 @@ class FakeAudioDevice implements AudioDevice {
   }
 
   @override
-  Future<void> transportReady(String callId) async {
+  Future<void> transportReady(String callId, {String? iceConfig}) async {
     if (!autoSecurity) return;
     source.add(
       AudioEvent(

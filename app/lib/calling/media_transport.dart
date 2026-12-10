@@ -7,9 +7,10 @@ import 'native_socket.dart';
 import 'signaling_models.dart';
 
 class MediaEvent {
-  const MediaEvent.ready() : packet = null;
-  const MediaEvent.packet(this.packet);
+  const MediaEvent.ready({this.iceConfig}) : packet = null;
+  const MediaEvent.packet(this.packet) : iceConfig = null;
   final Uint8List? packet;
+  final String? iceConfig;
 }
 
 abstract interface class MediaConnection {
@@ -35,6 +36,7 @@ class MediaTransport {
         token: token,
         protocol: 'connect.media.e2ee.v2',
         maximumBytes: 18432,
+        extraHeaders: const {'X-Connect-UDP': '1'},
       ),
     );
   }
@@ -53,8 +55,21 @@ class _MediaSocket implements MediaConnection {
     if (value is String) {
       try {
         final parsed = jsonDecode(value);
-        if (parsed is Map && parsed.length == 1 && parsed['type'] == 'ready') {
-          return const MediaEvent.ready();
+        if (parsed is Map && parsed['type'] == 'ready') {
+          if (parsed.length == 1) return const MediaEvent.ready();
+          final ice = parsed['ice'];
+          if (parsed.length == 2 &&
+              ice is Map<String, dynamic> &&
+              ice.length == 4 &&
+              {'stun', 'turn', 'username', 'credential'}.every(
+                (key) =>
+                    ice[key] is String && (ice[key] as String).length <= 256,
+              )) {
+            final config = jsonEncode(ice);
+            if (utf8.encode(config).length <= 1024) {
+              return MediaEvent.ready(iceConfig: config);
+            }
+          }
         }
       } catch (_) {
         /* Reject all unrecognized text, without exposing its contents. */

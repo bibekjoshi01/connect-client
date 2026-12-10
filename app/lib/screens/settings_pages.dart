@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../calling/call_quality.dart';
+
 import 'package:flutter/services.dart';
 
 import '../ui/components.dart';
@@ -268,7 +271,9 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                 key: const ValueKey('call-sounds'),
                 secondary: const Icon(Icons.graphic_eq_rounded),
                 title: const Text('Call Sounds'),
-                subtitle: const Text('Calling, ringing and other call tones.'),
+                subtitle: const Text(
+                  'Tones while calling and when a call ends.',
+                ),
                 value: _sounds['call_sounds'] ?? true,
                 onChanged: widget.platform.enabled && !_busy
                     ? (value) => _setSound('call_sounds', value)
@@ -479,6 +484,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               ],
             ),
           ),
+          const _CallQualityReporting(),
           const SectionLabel('Your Account'),
           const SurfaceCard(
             child: Column(
@@ -521,5 +527,59 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         ],
       ),
     ),
+  );
+}
+
+class _CallQualityReporting extends StatefulWidget {
+  const _CallQualityReporting();
+
+  @override
+  State<_CallQualityReporting> createState() => _CallQualityReportingState();
+}
+
+class _CallQualityReportingState extends State<_CallQualityReporting> {
+  final _preferences = const CallQualityPreferences();
+  bool _enabled = false;
+  bool _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _preferences.read().then((enabled) {
+      if (mounted) {
+        setState(() {
+          _enabled = enabled;
+          _busy = false;
+        });
+      }
+    });
+  }
+
+  Future<void> _change(bool enabled) async {
+    setState(() => _busy = true);
+    try {
+      if (!await _preferences.write(enabled)) {
+        throw StateError('Preference unavailable');
+      }
+      if (mounted) setState(() => _enabled = enabled);
+    } catch (_) {
+      if (mounted) showFeedback(context, 'Could not save your preference.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => GroupCard(
+    children: [
+      SwitchListTile(
+        title: const Text('Share Anonymous Call Quality'),
+        subtitle: const Text(
+          'Send approximate delay, loss and voice quality measurements to help improve calls.',
+        ),
+        value: _enabled,
+        onChanged: _busy ? null : _change,
+      ),
+    ],
   );
 }

@@ -126,6 +126,8 @@ internal class CallSounds(
     }
 
     fun availability(canPlay: Boolean, telecomOwnsFocus: Boolean) {
+        val becameEligible = canPlay && !eligible
+        val telecomTookFocus = telecomOwnsFocus && !externalFocus
         eligible = canPlay
         externalFocus = telecomOwnsFocus
         if (!canPlay) {
@@ -135,8 +137,11 @@ internal class CallSounds(
             paused = wanted?.cue?.loop == true
             stopOutput()
             abandonFocus()
-        } else if (paused && wanted?.cue?.loop == true) {
-            startWanted()
+        } else {
+            // Telecom takes focus as soon as it admits a dialing call.
+            // Release our request and let the current cue use the call's focus.
+            if (telecomTookFocus) abandonFocus()
+            if ((becameEligible || telecomTookFocus) && paused) startWanted()
         }
     }
 
@@ -180,7 +185,13 @@ internal class CallSounds(
             val granted = try {
                 audio.requestAudioFocus(created) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             } catch (_: Exception) { false }
-            if (!granted) { stop(); return }
+            if (!granted) {
+                abandonFocus()
+                // Telecom may already hold focus while registration completes.
+                // Preserve a bounded loop for that handoff.
+                if (request.cue.loop) paused = true else stop()
+                return
+            }
         }
         paused = false
         stopOutput()

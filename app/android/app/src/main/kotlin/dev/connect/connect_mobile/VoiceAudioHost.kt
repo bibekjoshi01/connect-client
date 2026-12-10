@@ -10,7 +10,13 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 import android.os.Looper
 import android.os.Process
 import android.util.Log
@@ -247,6 +253,7 @@ class VoiceAudioHost(
                                     MediaIdentity(context, origin, account, peer),
                                     CallBinding(id, local, peer, origin),
                                     incoming,
+                                    networkClass(),
                                     { fingerprint, own, verified, comparison ->
                                         main.post {
                                             if (epoch.get() == generation && session?.id == id)
@@ -254,6 +261,8 @@ class VoiceAudioHost(
                                         }
                                     },
                                     { packet -> emitPacket(id, packet) },
+                                    { main.post { if (epoch.get() == generation) emit(id, "udpAudio", true) } },
+                                    { quality -> main.post { if (epoch.get() == generation) emit(id, "quality", quality) } },
                                     {
                                         main.post {
                                             if (session?.id == id) stopCurrent("interrupted")
@@ -297,7 +306,10 @@ class VoiceAudioHost(
                 val generation = epoch.get()
                 executor.execute {
                     try {
-                        val accepted = if (call.method == "mediaReady") { current.beginSecure(); false } else current.receive(packet!!)
+                        val accepted = if (call.method == "mediaReady") {
+                            current.beginSecure(call.argument<String>("ice"))
+                            false
+                        } else current.receive(packet!!)
                         main.post { result.success(epoch.get() == generation && accepted) }
                     } catch (error: Exception) {
                         val causes = generateSequence<Throwable>(error) { it.cause }
@@ -353,6 +365,16 @@ class VoiceAudioHost(
                 result.success(null)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    private fun networkClass(): String {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+        return when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile"
+            else -> "other"
         }
     }
 
@@ -530,9 +552,12 @@ private class VoiceSession(
     timestamp: Long,
     identity: MediaIdentity,
     binding: CallBinding,
-    incoming: Boolean,
+    private val incoming: Boolean,
+    private val networkClass: String,
     private val authenticated: (String, String, Boolean, String?) -> Unit,
     private val captured: (ByteArray) -> Unit,
+    private val udpAudio: () -> Unit,
+    private val quality: (Map<String, Any?>) -> Unit,
     private val interrupted: () -> Unit,
 ) {
     private var capture: AudioCapture? = null
@@ -548,16 +573,35 @@ private class VoiceSession(
     val fingerprint = identity.fingerprint
     @Volatile private var peerFingerprint: String? = null
     @Volatile private var comparisonCode: String? = null
+    private var ice = byteArrayOf()
+    @Volatile private var datagram: DatagramVoice? = null
+    private var path = "websocket"
+    private var udpUsed = false
+    private var lastUdpNotification = 0L
+    private var pingID = 0
+    private var pingSent = 0L
+    private var lastEcho = -250L
+    private var websocketRtt = -1
+    private var rttTotal = 0L
+    private var rttSamples = 0
+    private val localSsrc = ssrc
     private val secure = EndpointTls(endpointEngine(identity.keys, identity, incoming), binding, identity,
         { packet -> check(queue.offer(packet)); postPump() },
-        { peer, verified, comparison ->
+        { peer, verified, comparison, profile ->
+            handle = NativeVoice.create(ssrc, sequence, timestamp, profile)
+            check(handle != 0L)
             peerFingerprint = peer
             comparisonCode = comparison
             authenticated(peer, fingerprint, verified, comparison)
-            startAudio()
+            startAudio(profile)
+            if (profile == OpusProfile.INTERACTIVE) startUdp()
         },
         { packet -> running && audioStarted && NativeVoice.receive(handle, packet) },
-        ::callComparison)
+        ::callComparison,
+        supportAdaptiveOpus = Build.VERSION.SDK_INT >= 29,
+        feedback = { missing, jitter, rtt -> check(NativeVoice.applyFeedback(handle, missing, jitter, rtt)) },
+        supportInteractive = true,
+        control = ::mediaControl)
     @Volatile private var localMuted = false
     @Volatile private var osMuted = false
 
@@ -565,8 +609,6 @@ private class VoiceSession(
         try {
             capture = AndroidCapture()
             playback = AndroidPlayback()
-            handle = NativeVoice.create(ssrc, sequence, timestamp)
-            check(handle != 0L)
         } catch (error: Exception) {
             release()
             throw error
@@ -578,9 +620,100 @@ private class VoiceSession(
     fun matchesComparison(peer: String?, code: String?): Boolean =
         running && code != null && code == comparisonCode && peer == peerFingerprint
 
-    @Synchronized fun beginSecure() { check(running); secure.begin() }
+    @Synchronized fun beginSecure(config: String?) {
+        check(running)
+        ice = config?.toByteArray(Charsets.UTF_8)?.takeIf { it.size <= 1024 } ?: byteArrayOf()
+        secure.begin()
+    }
 
-    private fun startAudio() {
+    private fun startUdp() {
+        datagram = DatagramVoice(
+            caller = !incoming,
+            ssrc = localSsrc,
+            ice = ice,
+            onDescription = { description -> synchronized(this) {
+                if (running && datagram != null) secure.sendControl(ICE_DESCRIPTION, description)
+            } },
+            onReady = { synchronized(this) {
+                if (running && datagram != null) secure.sendControl(UDP_READY)
+            } },
+            onPacket = { packet ->
+                val accepted = running && audioStarted && NativeVoice.receive(handle, packet)
+                if (accepted) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastUdpNotification >= 800) {
+                        lastUdpNotification = now
+                        udpAudio()
+                    }
+                }
+                accepted
+            },
+            onLost = { synchronized(this) {
+                if (running && datagram != null) fallback(true)
+            } },
+        ).also { it.start() }
+        ice = byteArrayOf()
+    }
+
+    private fun fallback(notify: Boolean) {
+        val previous = datagram ?: return
+        datagram = null
+        previous.close()
+        if (udpUsed) path = "mixed"
+        if (notify) secure.sendControl(USE_RELAY)
+    }
+
+    private fun mediaControl(kind: Int, payload: ByteArray) {
+        val now = SystemClock.elapsedRealtime()
+        when (kind) {
+            ICE_DESCRIPTION -> datagram?.setDescription(payload)
+            UDP_READY -> datagram?.peerReady()
+            USE_RELAY -> fallback(false)
+            MEDIA_PING -> if (now - lastEcho >= 250) {
+                lastEcho = now
+                secure.sendControl(MEDIA_PONG, payload)
+            }
+            MEDIA_PONG -> if (pingSent != 0L && ByteBuffer.wrap(payload).int == pingID) {
+                websocketRtt = (now - pingSent).toInt().coerceIn(0, 4000)
+                pingSent = 0
+            }
+        }
+    }
+
+    private fun mediaWindow(profile: OpusProfile) {
+        if (profile == OpusProfile.INTERACTIVE) {
+            if (datagram?.hasTimedOut() == true) fallback(true)
+            pingSent = SystemClock.elapsedRealtime()
+            secure.sendControl(MEDIA_PING, ByteBuffer.allocate(4).putInt(++pingID).array())
+        }
+        val stats = NativeVoice.quality(handle) ?: return
+        val rtt = if (datagram?.readyToSend() == true) datagram?.rtt() ?: -1 else websocketRtt
+        if (rtt in 0..4000) {
+            rttTotal += rtt
+            rttSamples++
+        }
+        val feedback = NativeVoice.takeFeedback(handle)
+        if (feedback >= 0) secure.sendFeedback(feedback, stats[2], rtt.coerceIn(-1, 4000))
+        val frames = stats[0]
+        if (frames == 0) return
+        val meanRtt = if (rttSamples > 0) (rttTotal / rttSamples).toInt() else null
+        quality(mapOf(
+            "network" to networkClass, "path" to path,
+            "rtt_ms" to meanRtt, "jitter_ms" to stats[2],
+            "loss_tenths" to (1000.0 * stats[1] / frames).roundToInt().coerceIn(0, 1000),
+            "mos_tenths" to meanRtt?.let { estimateMos(it / 2.0 + stats[3] + 20, 100.0 * stats[4] / frames) },
+        ))
+    }
+
+    private fun estimateMos(delay: Double, loss: Double): Int {
+        val delayPenalty = .024 * delay + .11 * (delay - 177.3).coerceAtLeast(0.0)
+        val impairment = 5 + 90 * loss / (loss + 10)
+        val rating = (93.2 - delayPenalty - impairment).coerceIn(0.0, 100.0)
+        return (10 * (1 + .035 * rating + .000007 * rating * (rating - 60) * (100 - rating)))
+            .roundToInt().coerceIn(10, 45)
+    }
+
+    private fun startAudio(profile: OpusProfile) {
         check(running && !audioStarted)
         try {
             playback!!.start()
@@ -595,6 +728,7 @@ private class VoiceSession(
                         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
                         try {
                             val frame = ShortArray(960)
+                            var framesSinceFeedback = 0
                             while (running) {
                                 if (!capture!!.read(frame)) break
                                 if (!running) break
@@ -602,7 +736,24 @@ private class VoiceSession(
                                     NativeVoice.capture(handle, frame, localMuted || osMuted)
                                         ?: break
                                 synchronized(this@VoiceSession) {
-                                    if (running) secure.send(packet)
+                                    if (running) {
+                                        val udp = datagram
+                                        if (udp?.readyToSend() == true) {
+                                            if (udp.send(packet)) {
+                                                udpUsed = true
+                                                path = if (udp.relay) "turn" else "udp"
+                                            } else {
+                                                fallback(true)
+                                                secure.send(packet)
+                                            }
+                                        } else {
+                                            secure.send(packet)
+                                        }
+                                        if (++framesSinceFeedback == OPUS_FEEDBACK_FRAMES) {
+                                            framesSinceFeedback = 0
+                                            mediaWindow(profile)
+                                        }
+                                    }
                                 }
                             }
                         } catch (_: Exception) {} finally {
@@ -658,6 +809,7 @@ private class VoiceSession(
     fun stopNow() {
         running = false
         audioStarted = false
+        datagram?.close()
         queue.clear()
         capture?.stop()
         playback?.stop()
@@ -672,6 +824,7 @@ private class VoiceSession(
         playback?.release()
         capture = null
         playback = null
+        datagram = null
         secure.close()
         if (handle != 0L) {
             NativeVoice.close(handle)

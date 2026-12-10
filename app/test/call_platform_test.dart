@@ -115,6 +115,96 @@ void main() {
       ),
     );
   });
+  testWidgets('cold notification Decline rejects only the restored call', (
+    tester,
+  ) async {
+    final socket = FakeSignalConnection();
+    var opens = 0;
+    final calls = CallController(
+      connect: (_) async {
+        opens++;
+        return socket;
+      },
+    )..setForeground(false);
+    final audio = FakeAudioDevice();
+    final voice = fixtureVoice(calls, () => testSession(), audio: audio);
+    final finished = <String>[];
+    var queued = true;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'action' && queued) {
+        queued = false;
+        return {
+          'call_id': signalCallId,
+          'action': 'end',
+          'wake_until_ms': '${DateTime.now().millisecondsSinceEpoch + 8000}',
+        };
+      }
+      if (call.method == 'notificationEndFinished') {
+        finished.add(call.arguments as String);
+      }
+      if (call.method == 'update') {
+        expect((call.arguments as Map)['state'], 'ended');
+      }
+      return null;
+    });
+    final platform = CallPlatform(channel: channel, enabled: true)
+      ..setForeground(false)
+      ..bind(calls, voice);
+    calls.addListener(platform.update);
+    addTearDown(() {
+      calls.removeListener(platform.update);
+      platform.dispose();
+      voice.dispose();
+      calls.dispose();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+    });
+
+    await tester.pump();
+    expect(opens, 0);
+    expect(platform.notificationEndPending, isTrue);
+    calls.setSession(testSession());
+    await tester.pump();
+    expect(opens, 1);
+    socket.event(const SignalEvent(type: 'ready'));
+    await tester.pump();
+    expect(socket.commands, isEmpty);
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(socket.commands, isEmpty);
+    socket.event(SignalEvent(type: 'call', call: callSnapshot(incoming: true)));
+    await tester.pump();
+    expect(socket.commands.map((command) => command['type']), ['reject']);
+    expect(audio.starts, 0);
+    socket.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          version: 2,
+          phase: CallPhase.ended,
+          reason: 'rejected',
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(finished, [signalCallId]);
+    expect(calls.status, SignalingStatus.offline);
+    expect(socket.commands, hasLength(1));
+  });
+
   test('call duration formatting preserves long calls', () {
     expect(formatCallDuration(Duration.zero), '00:00');
     expect(formatCallDuration(const Duration(seconds: 65)), '01:05');

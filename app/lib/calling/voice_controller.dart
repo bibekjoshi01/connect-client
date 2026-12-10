@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_models.dart';
 import 'audio_device.dart';
+import 'call_quality.dart';
 import 'call_controller.dart';
 import 'media_transport.dart';
 import 'signaling_models.dart';
@@ -32,6 +33,9 @@ class VoiceController extends ChangeNotifier {
   final AccountSession? Function() session;
   final String origin;
   AudioSecurity? security;
+  CallQuality? _quality;
+  String? _qualityCall;
+  CallQuality? qualityFor(String? id) => _qualityCall == id ? _quality : null;
   CallAudioContext? _securityContext;
   String? _securityCall;
   final Duration setupTimeout, resumeTimeout;
@@ -250,6 +254,17 @@ class VoiceController extends ChangeNotifier {
             systemMute(event.muted!);
             return;
           }
+          if (event.mediaReceived) {
+            _lastPacket = DateTime.now();
+            _received = true;
+            _refresh();
+            return;
+          }
+          if (event.quality != null) {
+            _qualityCall = id;
+            _quality = event.quality;
+            return;
+          }
           final packet = event.packet;
           if (!_ready || packet == null) return;
           if (!validVoicePacket(packet)) {
@@ -309,7 +324,9 @@ class VoiceController extends ChangeNotifier {
             }
             _ready = true;
             unawaited(
-              audio.transportReady(id).catchError((Object error) {
+              audio.transportReady(id, iceConfig: event.iceConfig).catchError((
+                Object error,
+              ) {
                 if (_current(epoch)) {
                   _fail(
                     error is PlatformException && error.code == 'audio_start'

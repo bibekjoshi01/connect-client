@@ -101,6 +101,36 @@ void main() {
   });
 
   test(
+    'legacy quality fields are dropped when call history is saved',
+    () async {
+      const key = 'connect.recents.v1.https%3A%2F%2Fexample.test.acct';
+      final old = record('9876543210', incoming: true).toJson();
+      FlutterSecureStorage.setMockInitialValues({
+        key: jsonEncode([
+          {
+            ...old,
+            'quality': {'rtt_ms': 45, 'jitter_ms': 12},
+          },
+        ]),
+      });
+      const storage = FlutterSecureStorage();
+      final recents = RecentsController(
+        SecureRecentsStore('https://example.test', 'acct', storage: storage),
+      );
+      addTearDown(recents.dispose);
+      await recents.load();
+      expect(recents.records.single.toJson(), old);
+
+      final latest = record('1234567890');
+      await recents.add(latest);
+      expect(jsonDecode((await storage.read(key: key))!), [
+        latest.toJson(),
+        old,
+      ]);
+    },
+  );
+
+  test(
     'deletion persists selected instances and preserves concurrent new calls',
     () async {
       final first = record('9876543210');

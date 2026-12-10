@@ -49,10 +49,12 @@ class IncomingPushReceiverTest {
     @Test
     fun coldReceiverPostsActionableCallWithoutStartingFlutterOrAudio() {
         receiver.onMessageReceived(message())
-        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
         assertNotNull(notification)
         assertEquals("Connect", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(Notification.CATEGORY_CALL, notification.category)
+        assertTrue(notification.flags and Notification.FLAG_INSISTENT != 0)
+        assertEquals(0, notification.flags and Notification.FLAG_ONLY_ALERT_ONCE)
         assertEquals(IncomingCallChannel.ID, notification.channelId)
         assertNotNull(notification.contentIntent)
         assertNotNull(notification.fullScreenIntent)
@@ -67,7 +69,7 @@ class IncomingPushReceiverTest {
     fun coldReceiverOffersAnswerAndDeclineWithoutFullScreenPermission() {
         assertFalse(notifications.canUseFullScreenIntent())
         receiver.onMessageReceived(message())
-        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
         assertNotNull(notification)
         assertNull(notification.fullScreenIntent)
         assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
@@ -85,16 +87,32 @@ class IncomingPushReceiverTest {
     fun signalingReadyDoesNotClearAnIncomingAlertBeforeTheInviteArrives() {
         receiver.onMessageReceived(message())
         app.calls.clearStalePushAlert()
-        assertNotNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNotNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
         receiver.onMessageReceived(message(kind = "call_ended"))
-        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
+        assertNull(app.audio)
+    }
+
+    @Test
+    fun coldAnswerCanOpenOverLockWhileAuthenticatedCallIsBeingRestored() {
+        receiver.onMessageReceived(message())
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
+        val answer = notification.actions.first { it.title.toString().contains("Answer", ignoreCase = true) }
+        val intent = shadowOf(answer.actionIntent).savedIntent
+        assertEquals(CallLaunchActivity::class.java.name, intent.component?.className)
+        val restoredSystem = CallSystem(app)
+        assertNull(restoredSystem.currentId())
+        assertTrue(restoredSystem.canOpenCall(intent))
+        assertFalse(restoredSystem.canOpenCall(android.content.Intent(intent).apply { removeExtra("action_nonce") }))
+        restoredSystem.showPush(mapOf("call_id" to callId, "kind" to "call_ended"))
+        assertFalse(restoredSystem.canOpenCall(intent))
         assertNull(app.audio)
     }
 
     @Test
     fun notificationOpenCannotOverwriteAnExplicitAnswer() {
         receiver.onMessageReceived(message())
-        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
         val answer = notification.actions.first { it.title.toString().contains("Answer", ignoreCase = true) }
         assertTrue(app.calls.intent(shadowOf(answer.actionIntent).savedIntent))
         assertTrue(app.calls.intent(shadowOf(notification.contentIntent).savedIntent))
@@ -106,7 +124,7 @@ class IncomingPushReceiverTest {
     @Test
     fun explicitEndWinsAndForgedAnswerCannotEnterTheMailbox() {
         receiver.onMessageReceived(message())
-        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
         val answer = notification.actions.first { it.title.toString().contains("Answer", ignoreCase = true) }
         val end = notification.actions.first { !it.title.toString().contains("Answer", ignoreCase = true) }
         val forged = android.content.Intent(shadowOf(answer.actionIntent).savedIntent)
@@ -114,9 +132,17 @@ class IncomingPushReceiverTest {
         assertFalse(app.calls.intent(forged))
         assertNull(app.calls.takeAction())
         assertTrue(app.calls.intent(shadowOf(answer.actionIntent).savedIntent))
-        assertTrue(app.calls.intent(shadowOf(end.actionIntent).savedIntent))
-        assertTrue(app.calls.intent(shadowOf(notification.contentIntent).savedIntent))
+        val decline = end.actionIntent
+        assertTrue(decline.isBroadcast)
+        assertEquals(CallActionReceiver::class.java.name, shadowOf(decline).savedIntent.component?.className)
+        val forgedDecline = android.content.Intent(shadowOf(decline).savedIntent)
+            .putExtra("action_nonce", "forged")
+        assertFalse(app.calls.notificationEnd(forgedDecline) {})
+        assertTrue(app.calls.notificationEnd(shadowOf(decline).savedIntent) {})
+        assertFalse(app.calls.intent(shadowOf(notification.contentIntent).savedIntent))
         assertEquals("end", app.calls.takeAction()?.get("action"))
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
         assertNull(app.audio)
     }
 
@@ -124,7 +150,7 @@ class IncomingPushReceiverTest {
     fun disabledNotificationsAreReportedWithoutAnUnseenCall() {
         shadowOf(notifications).setNotificationsEnabled(false)
         receiver.onMessageReceived(message())
-        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
         assertEquals(
             1,
             app.getSharedPreferences("push_diagnostics", 0).getInt("notifications_disabled", 0),
@@ -135,7 +161,7 @@ class IncomingPushReceiverTest {
     @Test
     fun expiredWakeupDoesNotRing() {
         receiver.onMessageReceived(message(expired = true))
-        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
         assertEquals(1, app.getSharedPreferences("push_diagnostics", 0).getInt("expired", 0))
     }
 
@@ -144,8 +170,41 @@ class IncomingPushReceiverTest {
         receiver.onMessageReceived(message())
         receiver.onMessageReceived(message(kind = "call_ended"))
         receiver.onMessageReceived(message())
-        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
         assertNull(app.audio)
+    }
+
+    @Test
+    fun cancellationBeforeInviteSurvivesReceiverRestart() {
+        receiver.onMessageReceived(message(kind = "call_ended"))
+        val restarted = CallSystem(app)
+        assertEquals("ignored", restarted.showPush(message().data))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
+        assertEquals(
+            "notified",
+            restarted.showPush(message().data + ("call_id" to "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")),
+        )
+        assertNull(app.audio)
+    }
+
+    @Test
+    fun expiredCancellationIsPrunedOnRestart() {
+        val ends = app.getSharedPreferences("call_push_ends", 0)
+        ends.edit().putLong(callId, System.currentTimeMillis() - 1000).apply()
+        val restarted = CallSystem(app)
+        assertFalse(ends.contains(callId))
+        assertEquals("notified", restarted.showPush(message().data))
+    }
+
+    @Test
+    fun cancellationDiscardsPendingColdAnswer() {
+        receiver.onMessageReceived(message())
+        val notification = shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID)
+        val answer = notification.actions.first { it.title.toString().contains("Answer", ignoreCase = true) }
+        assertTrue(app.calls.intent(shadowOf(answer.actionIntent).savedIntent))
+        receiver.onMessageReceived(message(kind = "call_ended"))
+        assertNull(app.calls.takeAction())
+        assertFalse(app.calls.canOpenCall(shadowOf(answer.actionIntent).savedIntent))
     }
 
     @Test
@@ -153,8 +212,28 @@ class IncomingPushReceiverTest {
         receiver.onMessageReceived(message())
         app.calls.cancelUnverifiedHint(callId)
         receiver.onMessageReceived(message())
-        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.CALL_NOTIFICATION_ID))
         assertNull(app.audio)
+    }
+
+    @Test
+    fun visibleIncomingCallUsesQuietServiceNotificationAndCanHandOffToSystemAlert() {
+        val call = SystemCall(
+            callId, "alice", "0123456789", true, "ringing", System.currentTimeMillis() + 30000,
+        )
+        val quiet = app.calls.notification(call, forForegroundService = true, inApp = true)
+        assertEquals(
+            NotificationManager.IMPORTANCE_LOW,
+            notifications.getNotificationChannel(quiet.channelId).importance,
+        )
+        assertNull(quiet.fullScreenIntent)
+        assertEquals(0, quiet.flags and Notification.FLAG_INSISTENT)
+        assertEquals(2, quiet.actions.size)
+
+        val urgent = app.calls.notification(call, forForegroundService = true)
+        assertEquals(IncomingCallChannel.ID, urgent.channelId)
+        assertNotNull(urgent.fullScreenIntent)
+        assertTrue(urgent.flags and Notification.FLAG_INSISTENT != 0)
     }
 
     @Test

@@ -1,3 +1,5 @@
+#include <opus.h>
+
 #include <cassert>
 #include <cmath>
 
@@ -5,7 +7,8 @@
 
 int main() {
   using namespace connect_rtc;
-  OpusPipeline sender(1, 65534, 0xfffff000), receiver(2, 0, 0);
+  OpusPipeline sender(1, 65534, 0xfffff000, OpusProfile::compatible);
+  OpusPipeline receiver(2, 0, 0, OpusProfile::compatible);
   OpusPcm pcm{}, decoded{};
   OpusPacket packet{};
   long long energy = 0;
@@ -13,10 +16,9 @@ int main() {
     for (std::size_t i = 0; i < pcm.size(); ++i)
       pcm[i] = std::int16_t(
           8000 * std::sin(2 * 3.141592653589793 * 1000 * double(frame * 960 + i) / 48000));
-    assert(sender.capture(pcm, false, packet));
-    assert(packet.size() == 92 && packet[1] == 111);
-    assert(receiver.receive(packet));
-    assert(!receiver.receive(packet));
+    assert(sender.capture(pcm, false, packet) == 92 && packet[1] == 111);
+    assert(receiver.receive(std::span(packet).first(92)));
+    assert(!receiver.receive(std::span(packet).first(92)));
     receiver.playout(decoded);
     for (auto sample : decoded) energy += std::abs(int(sample));
   }
@@ -24,31 +26,32 @@ int main() {
   // A steady mute remains fixed-size and decodes to silence after codec history.
   for (int frame = 0; frame < 40; ++frame) {
     assert(sender.capture(pcm, true, packet));
-    assert(receiver.receive(packet));
+    assert(receiver.receive(std::span(packet).first(92)));
     receiver.playout(decoded);
   }
   for (auto sample : decoded) assert(std::abs(int(sample)) < 20);
   auto bad = packet;
   bad[1] = 0;
-  assert(!receiver.receive(bad));
+  assert(!receiver.receive(std::span(bad).first(92)));
   assert(!receiver.receive(std::span(packet).first(91)));
   for (int i = 0; i < 30; ++i) receiver.playout(decoded);
   for (auto sample : decoded) assert(sample == 0);
   for (int frame = 0; frame < 12; ++frame) {
     assert(sender.capture(pcm, false, packet));
-    assert(receiver.receive(packet));
+    assert(receiver.receive(std::span(packet).first(92)));
     receiver.playout(decoded);
   }
   long long recovered = 0;
   for (auto sample : decoded) recovered += std::abs(int(sample));
   assert(recovered > 10000);
   // Exercise information above the old 8 kHz pipeline's 4 kHz cutoff.
-  OpusPipeline wide_sender(3, 0, 0), wide_receiver(4, 0, 0);
+  OpusPipeline wide_sender(3, 0, 0, OpusProfile::compatible);
+  OpusPipeline wide_receiver(4, 0, 0, OpusProfile::compatible);
   for (int frame = 0; frame < 14; ++frame) {
     for (std::size_t i = 0; i < pcm.size(); ++i)
       pcm[i] = std::int16_t(8000 * std::sin(2 * 3.141592653589793 * 10000 * double(i) / 48000));
     assert(wide_sender.capture(pcm, false, packet));
-    assert(wide_receiver.receive(packet));
+    assert(wide_receiver.receive(std::span(packet).first(92)));
     wide_receiver.playout(decoded);
   }
   double real = 0, imaginary = 0;
@@ -58,4 +61,103 @@ int main() {
     imaginary += decoded[i] * std::sin(phase);
   }
   assert(real * real + imaginary * imaginary > 1e10);
+
+  OpusPipeline adaptive_sender(5, 65534, 0xfffff000, OpusProfile::adaptive);
+  OpusPipeline adaptive_receiver(6, 0, 0, OpusProfile::adaptive);
+  assert(adaptive_receiver.take_feedback() == -1);
+  assert(!adaptive_sender.apply_feedback(kOpusFeedbackFrames + 1));
+  assert(!sender.apply_feedback(8));
+
+  // Simulate missing playout deadlines. The receiver counts three misses in the
+  // first complete window and sends feedback to the other endpoint's encoder.
+  for (unsigned tick = 0; tick < kOpusFeedbackFrames + 2; ++tick) {
+    assert(adaptive_sender.capture(pcm, false, packet) == 92);
+    if (tick != 8 && tick != 24 && tick != 40)
+      assert(adaptive_receiver.receive(std::span(packet).first(92)));
+    adaptive_receiver.playout(decoded);
+  }
+  const auto missed = adaptive_receiver.take_feedback();
+  assert(missed == 3);
+  assert(adaptive_receiver.take_feedback() == -1);
+  assert(adaptive_sender.apply_feedback(missed));
+  auto bytes = adaptive_sender.capture(pcm, false, packet);
+  assert(bytes == 72);
+  auto audio = std::span(packet).first(bytes);
+  assert(adaptive_receiver.receive(audio));
+  assert(!receiver.receive(audio));
+
+  // Repeated or stale reports cannot make the encoder step down more than once
+  // per capture window. High loss then moves to the low bitrate.
+  assert(adaptive_sender.apply_feedback(10));
+  for (unsigned tick = 1; tick < kOpusFeedbackFrames; ++tick) {
+    assert(adaptive_sender.capture(pcm, tick % 2 == 0, packet) == 72);
+  }
+  assert(adaptive_sender.capture(pcm, false, packet) == 52);
+  assert(adaptive_receiver.receive(std::span(packet).first(52)));
+  assert(!adaptive_receiver.receive(std::span(packet).first(51)));
+
+  // Recover gradually to 24 and 32 kbps after sustained clean feedback.
+  for (unsigned report = 0; report < 10; ++report) {
+    assert(adaptive_sender.apply_feedback(0));
+    for (unsigned tick = 0; tick < kOpusFeedbackFrames; ++tick) {
+      bytes = adaptive_sender.capture(pcm, false, packet);
+      if (tick + 1 == kOpusFeedbackFrames) {
+        assert(bytes == (report < 4 ? 52 : (report < 9 ? 72 : 92)));
+      }
+    }
+  }
+
+  OpusPipeline udp_sender(7, 6000, 0, OpusProfile::interactive);
+  OpusPipeline udp_receiver(8, 0, 0, OpusProfile::interactive);
+  std::array<OpusPacket, 8> burst{};
+  for (auto& part : burst) assert(udp_sender.capture(pcm, false, part) == 92);
+  for (const auto index : {0, 2, 1, 3, 4, 5, 6, 7}) {
+    assert(udp_receiver.receive(std::span(burst[index]).first(92), (index + 1) * 20000000ULL));
+  }
+  OpusPlayout rendered{};
+  assert(udp_receiver.render(rendered) == kOpusSamples - kPlayoutAdjustment);
+  assert(udp_receiver.quality().frames == 1);
+
+  OpusJitterBuffer changing_buffer(true);
+  changing_buffer.update_target(45.0);
+  assert(changing_buffer.delay_ms() == 120);
+  for (int i = 0; i < 400; ++i) changing_buffer.update_target(0.0);
+  assert(changing_buffer.delay_ms() == 40);
+
+  assert(udp_sender.apply_feedback(0, 0, 90));
+  for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
+    assert(udp_sender.capture(pcm, false, packet) == 92);
+  assert(udp_sender.apply_feedback(0, 0, 250));
+  for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
+    assert(udp_sender.capture(pcm, false, packet) == 72);
+  assert(udp_sender.apply_feedback(10));
+  assert(udp_sender.capture(pcm, false, packet) == 52);
+  assert(opus_packet_unpad(packet.data() + 12, 40) == 30);
+
+  OpusPipeline good_network(9, 0, 0, OpusProfile::interactive);
+  std::size_t largest = 0;
+  for (int windows = 0; windows < 5; ++windows) {
+    assert(good_network.apply_feedback(0, 1, 20));
+    for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
+      largest = good_network.capture(pcm, false, packet);
+  }
+  assert(largest == 112);
+
+  OpusCodec fec(OpusProfile::interactive);
+  assert(fec.set_bitrate(20000) && fec.set_expected_loss(25));
+  bool fec_recovered = false;
+  for (int tick = 0; tick < 100 && !fec_recovered; ++tick) {
+    for (std::size_t i = 0; i < pcm.size(); ++i) {
+      const auto time = (tick * 960 + i) / 48000.0;
+      pcm[i] = static_cast<std::int16_t>(9000 * std::sin(1256.64 * time) +
+                                         1500 * std::sin(3141.59 * time));
+    }
+    OpusPayload payload{};
+    const auto size = fec.encode(pcm, false, payload);
+    assert(size == 60);
+    const auto frame = std::span(payload).first(size);
+    fec_recovered = fec.decode(frame, decoded, true);
+    assert(fec.decode(frame, decoded));
+  }
+  assert(fec_recovered);
 }

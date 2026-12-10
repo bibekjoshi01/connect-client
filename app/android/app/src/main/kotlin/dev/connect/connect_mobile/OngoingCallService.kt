@@ -42,7 +42,7 @@ class OngoingCallService : Service() {
             check(service.owner == id) { "Call service owner changed" }
             if (Build.VERSION.SDK_INT >= 30)
                 service.startForeground(
-                    CallSystem.ONGOING_ID,
+                    CallSystem.CALL_NOTIFICATION_ID,
                     notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,

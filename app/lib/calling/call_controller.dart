@@ -34,6 +34,7 @@ class CallController extends ChangeNotifier {
   int _epoch = 0;
   int? _callSnapshotEpoch;
   bool _foreground = true;
+  String? _notificationWakeCallId;
   bool _disposed = false;
   SignalingStatus _status = SignalingStatus.offline;
   CallSnapshot? _call;
@@ -75,16 +76,31 @@ class CallController extends ChangeNotifier {
   void setForeground(bool value) {
     if (_disposed || _foreground == value) return;
     _foreground = value;
-    if (!value) {
+    if (!value && _notificationWakeCallId == null) {
       _lost('disconnected', checkSession: false);
     } else {
       reconnect();
     }
   }
 
+  // An explicit notification End may briefly restore signaling in the
+  // background. The platform owns the deadline and ends this wake on completion.
+  void setNotificationWake(String? callId) {
+    if (_disposed || _notificationWakeCallId == callId) return;
+    _notificationWakeCallId = callId;
+    if (callId != null) {
+      if (!_foreground) reconnect();
+    } else if (!_foreground) {
+      _cancelResume();
+      _resetTransport();
+      if (_call?.ended == false) _call = _call!.end('disconnected');
+      _emit();
+    }
+  }
+
   void reconnect() {
     if (_disposed ||
-        !_foreground ||
+        (!_foreground && _notificationWakeCallId == null) ||
         _session == null ||
         _status != SignalingStatus.offline) {
       return;
@@ -197,6 +213,11 @@ class CallController extends ChangeNotifier {
   }
 
   void _snapshot(CallSnapshot value) {
+    if (!_foreground &&
+        _notificationWakeCallId != null &&
+        value.id != _notificationWakeCallId) {
+      return;
+    }
     if (value.peerCidn == _session?.profile.cidn) {
       _lost('unavailable');
       return;

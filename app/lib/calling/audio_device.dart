@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'call_quality.dart';
+
 class AudioSecurity {
   const AudioSecurity({
     required this.local,
@@ -43,12 +45,16 @@ class AudioEvent {
     this.error,
     this.muted,
     this.security,
+    this.mediaReceived = false,
+    this.quality,
   });
   final String callId;
   final Uint8List? packet;
   final String? error;
   final bool? muted;
   final AudioSecurity? security;
+  final bool mediaReceived;
+  final CallQuality? quality;
 }
 
 abstract interface class AudioDevice {
@@ -61,7 +67,7 @@ abstract interface class AudioDevice {
     required int timestamp,
     required CallAudioContext context,
   });
-  Future<void> transportReady(String callId);
+  Future<void> transportReady(String callId, {String? iceConfig});
   Future<void> verifyPeer(
     String callId,
     CallAudioContext context,
@@ -115,6 +121,11 @@ class NativeAudioDevice implements AudioDevice {
             ),
           );
         }
+      } else if (call.method == 'udpAudio') {
+        _events.add(AudioEvent(id, mediaReceived: true));
+      } else if (call.method == 'quality') {
+        final quality = CallQuality.fromJson(args['value']);
+        if (quality != null) _events.add(AudioEvent(id, quality: quality));
       } else if (call.method == 'mute' && args['value'] is bool) {
         _events.add(AudioEvent(id, muted: args['value'] as bool));
       } else if (call.method == 'error') {
@@ -155,8 +166,11 @@ class NativeAudioDevice implements AudioDevice {
       }) ??
       false;
   @override
-  Future<void> transportReady(String callId) async {
-    await _channel.invokeMethod<bool>('mediaReady', {'call_id': callId});
+  Future<void> transportReady(String callId, {String? iceConfig}) async {
+    await _channel.invokeMethod<bool>('mediaReady', {
+      'call_id': callId,
+      'ice': ?iceConfig,
+    });
   }
 
   @override

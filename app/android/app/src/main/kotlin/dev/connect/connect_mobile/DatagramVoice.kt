@@ -1,0 +1,100 @@
+package dev.connect.connect_mobile
+
+import android.os.SystemClock
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+internal object NativeUdp {
+    init { System.loadLibrary("connect_audio") }
+    @JvmStatic external fun create(caller: Boolean, ssrc: Long, config: ByteArray): Long
+    @JvmStatic external fun description(handle: Long): ByteArray?
+    @JvmStatic external fun connect(handle: Long, description: ByteArray): Boolean
+    @JvmStatic external fun write(handle: Long, packet: ByteArray): Boolean
+    @JvmStatic external fun read(handle: Long): ByteArray?
+    @JvmStatic external fun rtt(handle: Long): Int
+    @JvmStatic external fun relay(handle: Long): Boolean
+    @JvmStatic external fun close(handle: Long)
+}
+
+/** The encrypted WebSocket remains available throughout ICE and fallback. */
+internal class DatagramVoice(
+    private val caller: Boolean,
+    private val ssrc: Long,
+    private val ice: ByteArray,
+    private val onDescription: (ByteArray) -> Unit,
+    private val onReady: () -> Unit,
+    private val onPacket: (ByteArray) -> Boolean,
+    private val onLost: () -> Unit,
+) {
+    private val handle = AtomicLong()
+    private val descriptions = ArrayBlockingQueue<ByteArray>(1)
+    @Volatile private var stopped = false
+    @Volatile private var localReady = false
+    @Volatile private var remoteReady = false
+    @Volatile private var lastPacket = 0L
+    @Volatile private var firstSend = 0L
+    @Volatile var relay = false
+        private set
+
+    fun start() {
+        Thread({
+            try {
+                val id = NativeUdp.create(caller, ssrc, ice)
+                if (id == 0L) return@Thread
+                handle.set(id)
+                if (stopped) return@Thread
+                val local = NativeUdp.description(id) ?: return@Thread
+                if (stopped) return@Thread
+                onDescription(local)
+                val remote = descriptions.poll(6, TimeUnit.SECONDS) ?: return@Thread
+                if (stopped || remote.isEmpty() || !NativeUdp.connect(id, remote) || stopped) return@Thread
+                relay = NativeUdp.relay(id)
+                localReady = true
+                onReady()
+                while (!stopped) {
+                    val packet = NativeUdp.read(id) ?: break
+                    if (stopped) break
+                    if (onPacket(packet)) lastPacket = SystemClock.elapsedRealtime()
+                }
+            } catch (_: Exception) {
+                // A failed UDP attempt never tears down the WebSocket call.
+            } finally {
+                handle.getAndSet(0).takeIf { it != 0L }?.let(NativeUdp::close)
+                if (!stopped) {
+                    stopped = true
+                    onLost()
+                }
+            }
+        }, "connect-ice").start()
+    }
+
+    fun setDescription(data: ByteArray) {
+        if (!stopped) descriptions.offer(data)
+    }
+
+    fun peerReady() { remoteReady = true }
+
+    fun readyToSend() = !stopped && localReady && remoteReady
+
+    fun send(packet: ByteArray): Boolean {
+        if (!readyToSend()) return false
+        if (firstSend == 0L) firstSend = SystemClock.elapsedRealtime()
+        val id = handle.get()
+        return id != 0L && NativeUdp.write(id, packet)
+    }
+
+    fun hasTimedOut(): Boolean {
+        val last = maxOf(firstSend, lastPacket)
+        return firstSend != 0L && SystemClock.elapsedRealtime() - last > 2000
+    }
+
+    fun rtt(): Int = handle.get().takeIf { it != 0L }?.let(NativeUdp::rtt) ?: -1
+
+    fun close() {
+        stopped = true
+        descriptions.offer(byteArrayOf())
+        val id = handle.getAndSet(0)
+        if (id != 0L) Thread({ NativeUdp.close(id) }, "connect-ice-close").start()
+    }
+}

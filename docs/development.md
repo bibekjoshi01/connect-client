@@ -208,8 +208,13 @@ Deploy the server with migration 3 before upgrading both phones. The media
 subprotocol is `connect.media.e2ee.v2`; no v1 or plaintext downgrade is allowed.
 Accounts/signaling remain v1. The relay forwards a standard mutually authenticated
 endpoint TLS stream inside WSS. It never terminates that inner connection or
-receives its media secrets. This is relayed E2EE, not UDP or direct P2P; TCP
-head-of-line delay remains a measured future transport improvement.
+receives its media secrets. Interactive clients use that same protected stream
+to exchange ICE descriptions and short-lived DTLS certificates. Pion ICE tries
+UDP host, STUN and TURN candidates. Pion DTLS authenticates the exact peer
+certificate from the inner TLS exchange, negotiates AEAD AES-128-GCM SRTP and
+exports session keys per RFC 5764. The WebSocket continues carrying encrypted
+control, liveness and fallback RTP. WebSocket audio runs during ICE and resumes
+if the UDP path cannot deliver audio. No plaintext transport is offered.
 
 Android Keystore owns origin/account-scoped P-256 signing keys. EndpointTls uses
 platform TLS 1.3, or TLS 1.2 with ECDHE-ECDSA/AES-GCM on older Android versions,
@@ -234,11 +239,27 @@ trusted channel. They are clearly distinguished from dynamic call emojis. Raw
 fingerprints stay internal. Backup/transfer exclusions also protect local key pins.
 Reinstallation/new phones create new keys; no server key escrow exists.
 
-`native/include/connect/rtc/opus_audio.hpp` now supplies 48 kHz mono Opus, 960
-samples/20 ms, fixed 32 kbit/s CBR without DTX, an 80-byte payload and constrained
-92-byte RTP packets. Full-band encoding preserves information above the old
-4 kHz cutoff. The sixteen-slot/three-frame jitter buffer and bounded Opus PLC
-remain native. G.711 remains a tested historical reference, not a runtime fallback.
+`native/include/connect/rtc/opus_audio.hpp` supplies 48 kHz mono Opus at 960
+samples per 20 ms. Android 10 and newer negotiate the interactive profile through ALPN inside
+endpoint TLS. The encoder starts at 32 kbps, adapts between 12 and 40 kbps using
+receiver loss and delay feedback, and uses Opus in-band FEC. Opus padding rounds
+payloads to 40, 60, 80 or 100 bytes. The native jitter buffer uses smoothed
+arrival variation to adjust its 40–160 ms target, reorders UDP arrivals, and adds
+or removes up to 1 ms per frame with an overlap crossfade. Older peers use their
+negotiated adaptive or compatible profile. G.711 is a host-tested reference.
+
+Call quality measurements are kept in memory for optional reporting. RTT is
+measured over the media path using SRTCP or an encrypted WebSocket echo. Loss
+counts audio deadlines missed before FEC. Jitter uses the RTP interarrival estimator.
+The MOS estimate uses RTT/2, playout target, packetization time and losses left
+after FEC in a simplified E-model calculation. Calls without a measurement
+leave the corresponding value unavailable. The optional report in Privacy &
+Device sends only coarse measurements and connection categories over HTTPS
+with no account credential. It defaults to off.
+
+Android builds require Go 1.26.11 for the Pion transport library. Third-party
+notices are packaged in the app. Run `go -C native/udp test -race ./...` for
+host ICE/DTLS-SRTP and RTT tests, and `make privacy-device-test` for Android.
 Opus 1.6.1 is fetched with the upstream SHA-256 pin; its BSD license is bundled in
 `app/assets/licenses`. PCM and plaintext Opus/RTP never cross Flutter. Kotlin owns
 AudioRecord/AudioTrack and endpoint TLS; Dart transports ciphertext plus public
@@ -363,8 +384,8 @@ References: [FCM callback lifecycle](https://firebase.google.com/docs/cloud-mess
 round-trip tests in the isolated `.qa` package, without accounts, microphone,
 speakers or normal-app data. Test data uses random scopes and removes only its
 own keys/pins. Host TLS tests reject tampering/replay, changed keys and mismatched
-call bindings. Native tests cover fixed-size mute, timestamp wrap, loss recovery
-and high-frequency audio above the old narrowband cutoff. Go tests additionally
+call bindings. Native tests cover fixed-size mute within each bitrate, timestamp
+wrap, loss recovery, adaptive rate changes and full-band audio. Go tests additionally
 run a real mutual TLS connection through both authenticated opaque relay sockets.
 Go/Dart orchestration interop uses synthetic audio adapters and does not replace
 Android TLS or physical acoustic tests. These are implementation checks, not an

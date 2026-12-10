@@ -62,14 +62,22 @@ class _RecentsScreenState extends State<RecentsScreen> {
     final selected = _selection;
     if (_deleting || _confirmingDelete || selected.isEmpty) return;
     final recents = widget.recents;
+    final selectedRows = _selectedRowCount(
+      _consecutiveCalls(recents.records),
+      selected,
+    );
+    final selection = selectedRows == 1
+        ? 'the selected row'
+        : '$selectedRows selected rows';
+    final extra = selected.length > selectedRows
+        ? ' This will remove ${selected.length} call entries.'
+        : '';
     _confirmingDelete = true;
     try {
       final confirmed = await confirmAction(
         context,
         title: selected.length == 1 ? 'Delete Call?' : 'Delete Calls?',
-        message:
-            'Delete ${selected.length} selected '
-            '${selected.length == 1 ? 'entry' : 'entries'} from this phone’s call history?',
+        message: 'Delete $selection from this phone’s call history?$extra',
         action: 'Delete',
       );
       if (!mounted || !confirmed || !identical(widget.recents, recents)) return;
@@ -188,7 +196,8 @@ class _RecentsScreenState extends State<RecentsScreen> {
 
       // Group the actual timeline first: filtering out another caller must not
       // turn two separate runs into one combined row.
-      final visible = _consecutiveCalls(widget.recents.records)
+      final runs = _consecutiveCalls(widget.recents.records);
+      final visible = runs
           .map((run) => run.where(matches).toList())
           .where((run) => run.isNotEmpty)
           .toList();
@@ -213,7 +222,7 @@ class _RecentsScreenState extends State<RecentsScreen> {
                 icon: const Icon(Icons.close_rounded),
               ),
               title: Text(
-                '${selected.length} selected',
+                '${_selectedRowCount(runs, selected)} selected',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               actions: [
@@ -339,7 +348,11 @@ class _RecentsScreenState extends State<RecentsScreen> {
 List<List<CallRecord>> _consecutiveCalls(List<CallRecord> records) {
   final runs = <List<CallRecord>>[];
   for (final record in records) {
-    if (runs.isNotEmpty && runs.last.first.cidn == record.cidn) {
+    final previous = runs.lastOrNull?.first;
+    if (previous != null &&
+        previous.cidn == record.cidn &&
+        previous.incoming == record.incoming &&
+        previous.answered == record.answered) {
       runs.last.add(record);
     } else {
       runs.add([record]);
@@ -347,6 +360,9 @@ List<List<CallRecord>> _consecutiveCalls(List<CallRecord> records) {
   }
   return runs;
 }
+
+int _selectedRowCount(List<List<CallRecord>> runs, Set<CallRecord> selected) =>
+    runs.where((run) => run.any(selected.contains)).length;
 
 String _dayLabel(DateTime at) {
   final now = DateTime.now();

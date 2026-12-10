@@ -2,7 +2,7 @@ package dev.connect.connect_mobile
 
 internal enum class CallCue(val resource: Int, val loop: Boolean = false, val volume: Float = .4f) {
     CALLING(R.raw.connect_calling, true, .35f),
-    RINGBACK(R.raw.connect_ringback, true, .65f),
+    RINGBACK(R.raw.connect_ringback, true, 1f),
     CONNECTED(R.raw.connect_connected, volume = .28f),
     ENDED(R.raw.connect_ended),
     CANCELLED(R.raw.connect_cancelled),

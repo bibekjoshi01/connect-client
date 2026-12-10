@@ -91,6 +91,40 @@ class CallSoundsTest {
         assertFalse(sounds.settings().getValue("call_sounds"))
     }
 
+    @Test fun telecomTakesOverFromAnInterruptedCallingToneAndOwnsRingbackFocus() {
+        val output = Output()
+        val sounds = CallSounds(context, output)
+        val ringing = SoundCall(id, "ringing")
+        sounds.update(ringing, true, false)
+        val request = audio.lastAudioFocusRequest
+        request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+
+        sounds.availability(true, true)
+        assertEquals(listOf(CallCue.CALLING, CallCue.CALLING), output.played)
+        assertNotNull(audio.lastAbandonedAudioFocusRequest)
+        val stops = output.stops
+        request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(stops, output.stops)
+        sounds.update(ringing.copy(alerted = true), true, true)
+        assertEquals(CallCue.RINGBACK, output.played.last())
+        assertSame(request, audio.lastAudioFocusRequest)
+    }
+
+    @Test fun unavailableFocusWaitsForTelecomToAdmitTheCallBeforePlaying() {
+        val output = Output()
+        val sounds = CallSounds(context, output)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        val ringing = SoundCall(id, "ringing", alerted = true)
+        sounds.update(ringing, true, false)
+        val request = audio.lastAudioFocusRequest
+        sounds.availability(true, false)
+        assertTrue(output.played.isEmpty())
+
+        sounds.availability(true, true)
+        assertEquals(listOf(CallCue.RINGBACK), output.played)
+        assertSame(request, audio.lastAudioFocusRequest)
+    }
+
     @Test fun deadlinesStopLoopsWithoutInventingNoAnswerAndLiveAudioDoesNotRequestFocus() {
         val output = Output(); val sounds = CallSounds(context, output)
         sounds.update(SoundCall(id, "ringing", alerted = true, deadlineMs = System.currentTimeMillis() + 30000), true, false)
