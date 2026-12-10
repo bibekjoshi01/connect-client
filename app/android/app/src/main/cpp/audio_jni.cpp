@@ -100,6 +100,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_connect_connect_1mobile_NativeVoi
   return engine->pipeline.apply_feedback(static_cast<unsigned>(missing_frames),
                                          static_cast<unsigned>(jitter), rtt);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_dev_connect_connect_1mobile_NativeVoice_resetNetworkEstimate(JNIEnv*, jclass, jlong handle) {
+  const auto engine = lookup(handle);
+  if (!engine) return;
+  std::lock_guard lock(engine->mu);
+  engine->pipeline.reset_network_estimate();
+}
 extern "C" JNIEXPORT jintArray JNICALL
 Java_dev_connect_connect_1mobile_NativeVoice_quality(JNIEnv* env, jclass, jlong handle) {
   const auto engine = lookup(handle);

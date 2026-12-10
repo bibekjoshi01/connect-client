@@ -46,7 +46,7 @@ class VoiceController extends ChangeNotifier {
   bool speaker = false, controlsBusy = false;
   final _duration = Stopwatch();
   Duration get elapsed => _duration.elapsed;
-  bool _everActive = false, _resuming = false;
+  bool _resuming = false;
   bool _resumeMute = false, _resumeSpeaker = false;
   String? _durationCall;
   int _resumeAttempts = 0;
@@ -166,7 +166,6 @@ class VoiceController extends ChangeNotifier {
         (call.phase != CallPhase.accepted &&
             call.phase != CallPhase.connected)) {
       _clearResume();
-      _everActive = false;
       if (_id != null || status == VoiceStatus.reconnecting) _stop();
       return;
     }
@@ -175,11 +174,7 @@ class VoiceController extends ChangeNotifier {
       return;
     }
     if (calls.recovering) {
-      if (_everActive) {
-        _beginRecovery();
-      } else {
-        _fail('network');
-      }
+      _beginRecovery();
       return;
     }
     if (_resuming && _id == null) {
@@ -197,7 +192,6 @@ class VoiceController extends ChangeNotifier {
       security = null;
       _durationCall = call.id;
       _duration.reset();
-      _everActive = false;
     }
     status = VoiceStatus.starting;
     message = null;
@@ -272,6 +266,7 @@ class VoiceController extends ChangeNotifier {
             return;
           }
           if (_out.length >= 16) {
+            debugPrint('ConnectCalls media send queue full');
             _fail('network');
             return;
           }
@@ -341,7 +336,7 @@ class VoiceController extends ChangeNotifier {
               if (_current(epoch) &&
                   DateTime.now().difference(_lastPacket!) >
                       const Duration(seconds: 5)) {
-                _mediaLost();
+                _mediaLost('no_audio');
               } else if (status == VoiceStatus.active) {
                 _emit();
               }
@@ -354,6 +349,7 @@ class VoiceController extends ChangeNotifier {
             return;
           }
           if (_in.length >= 16) {
+            debugPrint('ConnectCalls media receive queue full');
             _fail('network');
             return;
           }
@@ -361,10 +357,10 @@ class VoiceController extends ChangeNotifier {
           unawaited(_play(epoch));
         },
         onError: (Object _) {
-          if (_current(epoch)) _mediaLost();
+          if (_current(epoch)) _mediaLost('relay_read');
         },
         onDone: () {
-          if (_current(epoch)) _mediaLost();
+          if (_current(epoch)) _mediaLost('relay_closed');
         },
       );
     } catch (error) {
@@ -393,7 +389,7 @@ class VoiceController extends ChangeNotifier {
         await _connection!.send(_out.removeFirst());
       }
     } catch (_) {
-      if (_current(epoch)) _mediaLost();
+      if (_current(epoch)) _mediaLost('relay_write');
     } finally {
       if (epoch == _epoch) _sending = false;
     }
@@ -442,7 +438,6 @@ class VoiceController extends ChangeNotifier {
         ? VoiceStatus.starting
         : VoiceStatus.waiting;
     if (active) {
-      _everActive = true;
       _clearResume();
       if (!_duration.isRunning) _duration.start();
       _setup?.cancel();
@@ -553,8 +548,9 @@ class VoiceController extends ChangeNotifier {
 
   // Separate TCP streams can deliver media EOF before the final signaling
   // snapshot. Stop capture immediately, then briefly await that authoritative end.
-  void _mediaLost() {
+  void _mediaLost(String reason) {
     if (_closing || _id == null) return;
+    debugPrint('ConnectCalls media lost: $reason');
     final id = _id!;
     _closing = true;
     final epoch = ++_epoch;
@@ -574,7 +570,7 @@ class VoiceController extends ChangeNotifier {
     _emit();
     _closeWait = Timer(const Duration(milliseconds: 500), () {
       if (!_disposed && _epoch == epoch && _id == id) {
-        if (_everActive && calls.call?.phase == CallPhase.connected) {
+        if (calls.call?.phase == CallPhase.connected) {
           if (_resuming) {
             _stop();
             _retryMedia();

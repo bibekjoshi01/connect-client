@@ -594,12 +594,15 @@ private class VoiceSession(
             comparisonCode = comparison
             authenticated(peer, fingerprint, verified, comparison)
             startAudio(profile)
+            Log.i("ConnectCalls", "ConnectCalls media path: websocket")
             if (profile == OpusProfile.INTERACTIVE) startUdp()
         },
         { packet -> running && audioStarted && NativeVoice.receive(handle, packet) },
         ::callComparison,
         supportAdaptiveOpus = Build.VERSION.SDK_INT >= 29,
-        feedback = { missing, jitter, rtt -> check(NativeVoice.applyFeedback(handle, missing, jitter, rtt)) },
+        feedback = { missing, jitter, _ ->
+            check(NativeVoice.applyFeedback(handle, missing, jitter, activeRtt().coerceIn(-1, 4000)))
+        },
         supportInteractive = true,
         control = ::mediaControl)
     @Volatile private var localMuted = false
@@ -649,18 +652,22 @@ private class VoiceSession(
                 accepted
             },
             onLost = { synchronized(this) {
-                if (running && datagram != null) fallback(true)
+                if (running && datagram != null) fallback("udp_closed")
             } },
         ).also { it.start() }
         ice = byteArrayOf()
     }
 
-    private fun fallback(notify: Boolean) {
+    private fun fallback(reason: String) {
         val previous = datagram ?: return
         datagram = null
         previous.close()
-        if (udpUsed) path = "mixed"
-        if (notify) secure.sendControl(USE_RELAY)
+        if (udpUsed) {
+            path = "mixed"
+            NativeVoice.resetNetworkEstimate(handle)
+        }
+        Log.i("ConnectCalls", "ConnectCalls media fallback: $reason")
+        if (reason != "peer_requested") secure.sendControl(USE_RELAY)
     }
 
     private fun mediaControl(kind: Int, payload: ByteArray) {
@@ -668,7 +675,7 @@ private class VoiceSession(
         when (kind) {
             ICE_DESCRIPTION -> datagram?.setDescription(payload)
             UDP_READY -> datagram?.peerReady()
-            USE_RELAY -> fallback(false)
+            USE_RELAY -> fallback("peer_requested")
             MEDIA_PING -> if (now - lastEcho >= 250) {
                 lastEcho = now
                 secure.sendControl(MEDIA_PONG, payload)
@@ -680,14 +687,17 @@ private class VoiceSession(
         }
     }
 
+    private fun activeRtt(): Int =
+        if (udpUsed && datagram != null) datagram?.rtt() ?: -1 else websocketRtt
+
     private fun mediaWindow(profile: OpusProfile) {
         if (profile == OpusProfile.INTERACTIVE) {
-            if (datagram?.hasTimedOut() == true) fallback(true)
+            if (datagram?.hasTimedOut() == true) fallback("udp_timeout")
             pingSent = SystemClock.elapsedRealtime()
             secure.sendControl(MEDIA_PING, ByteBuffer.allocate(4).putInt(++pingID).array())
         }
         val stats = NativeVoice.quality(handle) ?: return
-        val rtt = if (datagram?.readyToSend() == true) datagram?.rtt() ?: -1 else websocketRtt
+        val rtt = activeRtt()
         if (rtt in 0..4000) {
             rttTotal += rtt
             rttSamples++
@@ -740,10 +750,15 @@ private class VoiceSession(
                                         val udp = datagram
                                         if (udp?.readyToSend() == true) {
                                             if (udp.send(packet)) {
+                                                if (!udpUsed) {
+                                                    val route = if (udp.relay) "turn" else "udp"
+                                                    Log.i("ConnectCalls", "ConnectCalls media path: $route")
+                                                    NativeVoice.resetNetworkEstimate(handle)
+                                                }
                                                 udpUsed = true
                                                 path = if (udp.relay) "turn" else "udp"
                                             } else {
-                                                fallback(true)
+                                                fallback("udp_send")
                                                 secure.send(packet)
                                             }
                                         } else {

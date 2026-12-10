@@ -145,7 +145,17 @@ int main() {
   assert(udp_sender.apply_feedback(0, 0, 90));
   for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
     assert(udp_sender.capture(pcm, false, packet) == 92);
+  // Burst arrivals can raise jitter while every packet still meets playout.
+  assert(udp_sender.apply_feedback(0, 45, 90));
+  for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
+    assert(udp_sender.capture(pcm, false, packet) == 92);
   assert(udp_sender.apply_feedback(0, 0, 250));
+  for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
+    assert(udp_sender.capture(pcm, false, packet) == 72);
+  // A higher baseline on a new path is distinct from delay growth on the
+  // previous path. Hold the encoder rate until the new feedback warrants a change.
+  udp_sender.reset_network_estimate();
+  assert(udp_sender.apply_feedback(0, 0, 280));
   for (unsigned i = 0; i < kOpusFeedbackFrames; ++i)
     assert(udp_sender.capture(pcm, false, packet) == 72);
   assert(udp_sender.apply_feedback(10));

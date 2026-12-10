@@ -90,6 +90,7 @@ class OpusPipeline {
   std::size_t render(OpusPlayout& pcm) noexcept;
   int take_feedback() noexcept;
   bool apply_feedback(unsigned missing_frames, unsigned jitter_ms = 0, int rtt_ms = -1) noexcept;
+  void reset_network_estimate() noexcept;
   OpusQuality quality() const noexcept;
 
  private:

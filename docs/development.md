@@ -241,8 +241,12 @@ Reinstallation/new phones create new keys; no server key escrow exists.
 
 `native/include/connect/rtc/opus_audio.hpp` supplies 48 kHz mono Opus at 960
 samples per 20 ms. Android 10 and newer negotiate the interactive profile through ALPN inside
-endpoint TLS. The encoder starts at 32 kbps, adapts between 12 and 40 kbps using
-receiver loss and delay feedback, and uses Opus in-band FEC. Opus padding rounds
+endpoint TLS. Audio stays on the WebSocket relay while ICE and DTLS establish
+the UDP path and an authenticated SRTCP probe proves a round trip. The encoder
+starts at 32 kbps and adapts between 12 and 40 kbps using receiver loss and
+measured delay growth on the active path. Jitter holds rate increases and
+adjusts the playout buffer. The delay baseline resets when the path changes.
+The encoder also uses Opus in-band FEC. Opus padding rounds
 payloads to 40, 60, 80 or 100 bytes. The native jitter buffer uses smoothed
 arrival variation to adjust its 40–160 ms target, reorders UDP arrivals, and adds
 or removes up to 1 ms per frame with an overlap crossfade. Older peers use their

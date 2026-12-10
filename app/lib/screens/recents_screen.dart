@@ -103,11 +103,13 @@ class _RecentsScreenState extends State<RecentsScreen> {
     super.dispose();
   }
 
-  String _title(CallRecord record) =>
-      widget.contacts.nameFor(record.cidn) ??
-      (record.username.isNotEmpty
-          ? '@${record.username}'
-          : formatCidn(record.cidn));
+  String _title(CallRecord record) {
+    final username = record.username.isEmpty
+        ? widget.recents.usernameFor(record.cidn)
+        : record.username;
+    return widget.contacts.nameFor(record.cidn) ??
+        (username == null ? formatCidn(record.cidn) : '@$username');
+  }
 
   Future<void> _confirmCall(CallRecord record) async {
     if (_confirmingCall || _deleting || _selection.isNotEmpty) return;

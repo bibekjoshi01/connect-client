@@ -19,6 +19,7 @@ void main() {
         expect(request.uri.toString(), '/v1/signaling');
         expect(request.headers.value('authorization'), 'Bearer $testToken');
         expect(request.headers.value('origin'), isNull);
+        expect(request.headers.value('x-connect-busy-peer'), '1');
         final socket = await WebSocketTransformer.upgrade(
           request,
           protocolSelector: (protocols) => protocols.single,

@@ -34,7 +34,10 @@ class SignalingTransport {
       protocol: signalingProtocol,
       maximumBytes: 4096,
       timeout: timeout,
-      extraHeaders: const {'X-Connect-Call-Alerts': '1'},
+      extraHeaders: const {
+        'X-Connect-Call-Alerts': '1',
+        'X-Connect-Busy-Peer': '1',
+      },
     ),
   );
 }

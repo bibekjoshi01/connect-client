@@ -25,6 +25,8 @@ internal object NativeVoice {
         handle: Long, missingFrames: Int, jitter: Int = 0, rtt: Int = -1,
     ): Boolean
 
+    @JvmStatic external fun resetNetworkEstimate(handle: Long)
+
     @JvmStatic external fun quality(handle: Long): IntArray?
 
     @JvmStatic external fun close(handle: Long)

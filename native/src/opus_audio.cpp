@@ -304,14 +304,18 @@ bool OpusPipeline::apply_feedback(unsigned missing_frames, unsigned jitter_ms,
   if (rtt_ms >= 0 && (min_rtt_ < 0 || rtt_ms < min_rtt_)) min_rtt_ = rtt_ms;
   return true;
 }
+void OpusPipeline::reset_network_estimate() noexcept {
+  peer_report_ = peer_rtt_ = min_rtt_ = -1;
+  clean_reports_ = 0;
+}
 bool OpusPipeline::adapt_bitrate() noexcept {
   if (rate_frames_ < kOpusFeedbackFrames || peer_report_ < 0) return true;
   const auto missing = peer_report_;
   peer_report_ = -1;
   rate_frames_ = 0;
   const bool interactive = profile_ == OpusProfile::interactive;
-  const bool delayed =
-      interactive && (peer_jitter_ >= 30 || (peer_rtt_ >= 0 && peer_rtt_ - min_rtt_ >= 120));
+  const bool delayed = interactive && peer_rtt_ >= 0 && peer_rtt_ - min_rtt_ >= 120;
+  const bool variable_arrivals = interactive && peer_jitter_ >= 30;
   if (interactive && !codec_.set_expected_loss(std::clamp(missing * 2, 5, 25))) return false;
   const std::span<const int> rates =
       interactive ? std::span<const int>(kInteractiveBitrates) : std::span<const int>(kBitrates);
@@ -322,7 +326,7 @@ bool OpusPipeline::adapt_bitrate() noexcept {
   } else if (missing >= 2 || delayed) {
     if (next_rate > 0) --next_rate;
     clean_reports_ = 0;
-  } else if (missing == 0 && next_rate + 1 < rates.size()) {
+  } else if (missing == 0 && !variable_arrivals && next_rate + 1 < rates.size()) {
     if (++clean_reports_ == 5) {
       ++next_rate;
       clean_reports_ = 0;

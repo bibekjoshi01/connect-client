@@ -4,6 +4,8 @@ enum CallPhase { inviting, ringing, accepted, connected, ended }
 
 enum SignalingStatus { offline, connecting, ready }
 
+typedef SignalPeer = ({String cidn, String username});
+
 bool validSignalId(Object? value) =>
     value is String &&
     RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$').hasMatch(value) &&
@@ -54,13 +56,13 @@ class CallSnapshot {
   final String? alertToken;
 
   bool get ended => phase == CallPhase.ended;
-  CallSnapshot end(String why) => CallSnapshot(
+  CallSnapshot end(String why, {String? resolvedUsername}) => CallSnapshot(
     id: id,
     version: version,
     phase: CallPhase.ended,
     incoming: incoming,
     peerCidn: peerCidn,
-    peerUsername: peerUsername,
+    peerUsername: resolvedUsername ?? peerUsername,
     reason: why,
     alerted: alerted,
   );
@@ -78,8 +80,7 @@ class CallSnapshot {
       if (value.containsKey('alerted')) 'alerted',
       if (value.containsKey('alert_token')) 'alert_token',
     });
-    final peer = value['peer'] as Map<String, dynamic>;
-    _keys(peer, {'cidn', 'username'});
+    final peer = _parsePeer(value['peer']);
     final phase = switch (value['state']) {
       'ringing' => CallPhase.ringing,
       'accepted' => CallPhase.accepted,
@@ -95,8 +96,6 @@ class CallSnapshot {
         version is! int ||
         version < 1 ||
         !{'incoming', 'outgoing'}.contains(direction) ||
-        cidnError(peer['cidn'] as String?) != null ||
-        usernameError(peer['username'] as String?) != null ||
         (ended && !callEndReasons.contains(value['reason']))) {
       throw const FormatException('Invalid call');
     }
@@ -118,8 +117,8 @@ class CallSnapshot {
       version: version,
       phase: phase,
       incoming: direction == 'incoming',
-      peerCidn: peer['cidn'] as String,
-      peerUsername: peer['username'] as String,
+      peerCidn: peer.cidn,
+      peerUsername: peer.username,
       deadline: DateTime.parse(deadlineText).toUtc(),
       reason: value['reason'] as String?,
       alerted: alerted as bool?,
@@ -135,15 +134,18 @@ class SignalEvent {
     this.callId,
     this.error,
     this.call,
+    this.busyPeer,
   });
   final String type;
   final String? requestId;
   final String? callId;
   final String? error;
   final CallSnapshot? call;
+  final SignalPeer? busyPeer;
 
   factory SignalEvent.fromJson(Map<String, dynamic> value) {
     final type = value['type'];
+    SignalPeer? busyPeer;
     switch (type) {
       case 'ready':
         _keys(value, {'type'});
@@ -160,11 +162,17 @@ class SignalEvent {
           throw const FormatException('Invalid acknowledgement');
         }
       case 'error':
-        _keys(value, {'type', 'request_id', 'error'});
+        _keys(value, {
+          'type',
+          'request_id',
+          'error',
+          if (value['error'] == 'busy' && value.containsKey('peer')) 'peer',
+        });
         if (!validSignalId(value['request_id']) ||
             !signalingErrors.contains(value['error'])) {
           throw const FormatException('Invalid signaling error');
         }
+        if (value.containsKey('peer')) busyPeer = _parsePeer(value['peer']);
       default:
         throw const FormatException('Invalid signaling event');
     }
@@ -173,8 +181,25 @@ class SignalEvent {
       requestId: value['request_id'] as String?,
       callId: value['call_id'] as String?,
       error: value['error'] as String?,
+      busyPeer: busyPeer,
     );
   }
+}
+
+SignalPeer _parsePeer(Object? value) {
+  if (value is! Map<String, dynamic>) {
+    throw const FormatException('Invalid peer');
+  }
+  _keys(value, {'cidn', 'username'});
+  final cidn = value['cidn'];
+  final username = value['username'];
+  if (cidn is! String ||
+      username is! String ||
+      cidnError(cidn) != null ||
+      usernameError(username) != null) {
+    throw const FormatException('Invalid peer');
+  }
+  return (cidn: cidn, username: username);
 }
 
 void _keys(Map<String, dynamic> value, Set<String> expected) {

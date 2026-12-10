@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:connect_mobile/app/connect_app.dart';
 import 'package:connect_mobile/auth/auth_controller.dart';
+import 'package:connect_mobile/calling/call_controller.dart';
+import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/screens/new_call_screen.dart';
 import 'package:connect_mobile/ui/bottom_navigation.dart';
 
@@ -72,6 +76,51 @@ Future<void> dial(WidgetTester tester, String value) async {
 }
 
 void main() {
+  testWidgets(
+    'an outgoing Busy reply saves the recipient username in Recents',
+    (tester) async {
+      final history = MemoryRecentsStore();
+      final auth = AuthController(
+        api: FakeAuthApi(),
+        store: MemorySessionStore()..value = testSession(),
+      );
+      late FakeSignalConnection socket;
+      final calls = CallController(
+        connect: (_) async {
+          final connection = FakeSignalConnection();
+          socket = connection;
+          scheduleMicrotask(
+            () => connection.event(const SignalEvent(type: 'ready')),
+          );
+          return connection;
+        },
+      );
+      await tester.pumpWidget(
+        ConnectApp(
+          auth: auth,
+          calls: calls,
+          voice: fixtureVoice(calls, () => auth.session),
+          contactsStore: (_, _) => MemoryContactsStore(),
+          recentsStore: (_, _) => history,
+        ),
+      );
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      await tester.pumpAndSettle();
+      calls.invite(peerCidn);
+      socket.event(
+        SignalEvent.fromJson({
+          'type': 'error',
+          'request_id': socket.commands.single['request_id'],
+          'error': 'busy',
+          'peer': {'cidn': peerCidn, 'username': 'bob'},
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(calls.call?.reason, 'busy');
+      expect((await history.read()).single.username, 'bob');
+    },
+  );
+
   testWidgets(
     'signup validates credentials then displays the permanent CIDN and recovery codes',
     (tester) async {

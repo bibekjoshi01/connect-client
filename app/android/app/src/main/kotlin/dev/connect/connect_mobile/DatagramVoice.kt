@@ -30,7 +30,7 @@ internal class DatagramVoice(
     private val handle = AtomicLong()
     private val descriptions = ArrayBlockingQueue<ByteArray>(1)
     @Volatile private var stopped = false
-    @Volatile private var localReady = false
+    @Volatile private var localReadyAt = 0L
     @Volatile private var remoteReady = false
     @Volatile private var lastPacket = 0L
     @Volatile private var firstSend = 0L
@@ -50,7 +50,7 @@ internal class DatagramVoice(
                 val remote = descriptions.poll(6, TimeUnit.SECONDS) ?: return@Thread
                 if (stopped || remote.isEmpty() || !NativeUdp.connect(id, remote) || stopped) return@Thread
                 relay = NativeUdp.relay(id)
-                localReady = true
+                localReadyAt = SystemClock.elapsedRealtime()
                 onReady()
                 while (!stopped) {
                     val packet = NativeUdp.read(id) ?: break
@@ -75,7 +75,9 @@ internal class DatagramVoice(
 
     fun peerReady() { remoteReady = true }
 
-    fun readyToSend() = !stopped && localReady && remoteReady
+    // ICE and DTLS setup alone are not proof that protected media can make a
+    // round trip. Keep relayed audio until the authenticated probe returns.
+    fun readyToSend() = !stopped && localReadyAt != 0L && remoteReady && rtt() in 0..4000
 
     fun send(packet: ByteArray): Boolean {
         if (!readyToSend()) return false
@@ -85,8 +87,10 @@ internal class DatagramVoice(
     }
 
     fun hasTimedOut(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (firstSend == 0L) return localReadyAt != 0L && now - localReadyAt > 4000 && !readyToSend()
         val last = maxOf(firstSend, lastPacket)
-        return firstSend != 0L && SystemClock.elapsedRealtime() - last > 2000
+        return now - last > 2000
     }
 
     fun rtt(): Int = handle.get().takeIf { it != 0L }?.let(NativeUdp::rtt) ?: -1

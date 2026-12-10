@@ -64,6 +64,18 @@ Future<(RecentsController, List<String>)> mountHistory(
 }
 
 void main() {
+  testWidgets('unnamed calls use a username already known in history', (
+    tester,
+  ) async {
+    final unnamed = entry(2, username: '', incoming: false);
+    final known = entry(1);
+    await mountHistory(tester, MemoryRecentsStore([unnamed, known]));
+    expect(
+      find.descendant(of: rowFor(unnamed), matching: find.text('@bob')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('consecutive calls across midnight remain one group', (
     tester,
   ) async {

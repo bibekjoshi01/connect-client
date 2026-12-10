@@ -444,6 +444,44 @@ void main() {
     expect(f.socket.closed, isFalse);
   });
   test(
+    'relay loss before first audio can recover after both peers accept',
+    () async {
+      final first = FakeMediaConnection();
+      final second = FakeMediaConnection();
+      var attempts = 0;
+      final f = VoiceFixture(
+        connect: () async => ++attempts == 1 ? first : second,
+      );
+      await f.ready();
+      await f.accepted();
+      first.source.add(const MediaEvent.ready());
+      f.socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.connected,
+            version: 3,
+          ),
+        ),
+      );
+      await tick();
+      expect(f.voice.status, VoiceStatus.waiting);
+      await first.close();
+      await tick();
+      expect(f.audio.current, isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(attempts, 2);
+      expect(f.voice.status, VoiceStatus.reconnecting);
+      second.source.add(const MediaEvent.ready());
+      second.source.add(MediaEvent.packet(voicePacket(0)));
+      await tick();
+      expect(f.voice.status, VoiceStatus.active);
+      expect(f.socket.commands.map((command) => command['type']), ['accept']);
+    },
+  );
+
+  test(
     'a server acceptance alone cannot authorize microphone capture',
     () async {
       final f = VoiceFixture();

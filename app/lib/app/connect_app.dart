@@ -189,11 +189,17 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     final call = _calls.call;
     final live = call != null && !call.ended;
     final tracked = _tracked;
-    if (tracked != null &&
-        (!live ||
-            call.peerCidn != tracked.cidn ||
-            call.incoming != tracked.incoming ||
-            (tracked.id != null && call.id != tracked.id))) {
+    final samePeer =
+        tracked != null &&
+        call != null &&
+        call.peerCidn == tracked.cidn &&
+        call.incoming == tracked.incoming &&
+        (tracked.id == null || call.id == tracked.id);
+    final peerUsername = call?.peerUsername ?? '';
+    final username = peerUsername.isNotEmpty && peerUsername.length <= 64
+        ? peerUsername
+        : null;
+    if (tracked != null && (!live || !samePeer)) {
       _tracked = null;
       final answeredAt = tracked.answeredAt;
       final quality = _voice.qualityFor(tracked.id);
@@ -202,7 +208,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         _recents?.add(
           CallRecord(
             cidn: tracked.cidn,
-            username: tracked.username,
+            username: (samePeer ? username : null) ?? tracked.username,
             incoming: tracked.incoming,
             answered: answeredAt != null,
             at: tracked.startedAt,
@@ -220,9 +226,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
       startedAt: DateTime.now(),
     );
     current.id ??= call.id;
-    if (call.peerUsername.isNotEmpty && call.peerUsername.length <= 64) {
-      current.username = call.peerUsername;
-    }
+    if (username != null) current.username = username;
     if (call.phase == CallPhase.accepted || call.phase == CallPhase.connected) {
       current.answeredAt ??= DateTime.now();
     }

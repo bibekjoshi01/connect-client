@@ -158,6 +158,15 @@ class RecentsController extends ChangeNotifier {
   List<CallRecord> forCidn(String cidn) =>
       _records.where((r) => r.cidn == cidn).toList();
 
+  String? usernameFor(String cidn) {
+    for (final record in _records) {
+      if (record.cidn == cidn && record.username.isNotEmpty) {
+        return record.username;
+      }
+    }
+    return null;
+  }
+
   Future<void> load() => _queue = _queue.then((_) => _load());
 
   Future<void> _load() async {
