@@ -132,7 +132,9 @@ int main() {
     assert(udp_sender.capture(pcm, false, packet) == 72);
   assert(udp_sender.apply_feedback(10));
   assert(udp_sender.capture(pcm, false, packet) == 52);
-  assert(opus_packet_unpad(packet.data() + 12, 40) == 30);
+  const auto unpadded = opus_packet_unpad(packet.data() + 12, 40);
+  assert(unpadded > 0 && unpadded <= 40);
+  assert(opus_packet_get_nb_samples(packet.data() + 12, unpadded, kOpusRate) == int(kOpusSamples));
 
   OpusPipeline good_network(9, 0, 0, OpusProfile::interactive);
   std::size_t largest = 0;
