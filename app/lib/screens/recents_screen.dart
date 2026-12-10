@@ -16,10 +16,14 @@ class RecentsScreen extends StatefulWidget {
     required this.recents,
     required this.contacts,
     required this.onCall,
+    this.username,
+    this.onAvatar,
   });
   final RecentsController recents;
   final ContactsController contacts;
   final ValueChanged<String> onCall;
+  final String? username;
+  final VoidCallback? onAvatar;
 
   @override
   State<RecentsScreen> createState() => _RecentsScreenState();
@@ -195,26 +199,24 @@ class _RecentsScreenState extends State<RecentsScreen> {
       return CustomScrollView(
         key: const ValueKey('recents-list'),
         slivers: [
-          SliverAppBar(
-            primary: false,
-            pinned: true,
-            automaticallyImplyLeading: false,
-            centerTitle: false,
-            titleSpacing: selecting ? 0 : 20,
-            leading: selecting
-                ? IconButton(
-                    key: const ValueKey('cancel-recent-selection'),
-                    tooltip: 'Cancel selection',
-                    onPressed: _deleting ? null : _clearSelection,
-                    icon: const Icon(Icons.close_rounded),
-                  )
-                : null,
-            title: Text(
-              selecting ? '${selected.length} selected' : 'Recents',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            actions: [
-              if (selecting)
+          if (selecting)
+            SliverAppBar(
+              primary: false,
+              pinned: true,
+              automaticallyImplyLeading: false,
+              centerTitle: false,
+              titleSpacing: 0,
+              leading: IconButton(
+                key: const ValueKey('cancel-recent-selection'),
+                tooltip: 'Cancel selection',
+                onPressed: _deleting ? null : _clearSelection,
+                icon: const Icon(Icons.close_rounded),
+              ),
+              title: Text(
+                '${selected.length} selected',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              actions: [
                 IconButton(
                   key: const ValueKey('delete-selected-recents'),
                   tooltip: 'Delete selected calls',
@@ -231,28 +233,28 @@ class _RecentsScreenState extends State<RecentsScreen> {
                         )
                       : const Icon(Icons.delete_outline_rounded),
                 ),
-              if (selecting) const SizedBox(width: 8),
-            ],
-          ),
+                const SizedBox(width: 8),
+              ],
+            ),
           SliverToBoxAdapter(
-            child: Material(
-              color: colors.surfaceContainerLow,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: _SearchField(
-                      fieldKey: const ValueKey('search-recents'),
-                      controller: _search,
-                      onChanged: (_) => setState(() {}),
-                    ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: AppSearchBar(
+                    fieldKey: const ValueKey('search-recents'),
+                    controller: _search,
+                    hint: 'Search Calls',
+                    avatarName: widget.username,
+                    onAvatar: widget.onAvatar,
+                    onChanged: (_) => setState(() {}),
                   ),
-                  _CallFilters(
-                    value: _filter,
-                    onChanged: (filter) => setState(() => _filter = filter),
-                  ),
-                ],
-              ),
+                ),
+                _CallFilters(
+                  value: _filter,
+                  onChanged: (filter) => setState(() => _filter = filter),
+                ),
+              ],
             ),
           ),
           if (widget.recents.loading)
@@ -360,67 +362,6 @@ String _dayLabel(DateTime at) {
 
 String _clock(DateTime at) =>
     formatCallTime(at, now: DateTime(at.year, at.month, at.day, 23, 59));
-
-class _SearchField extends StatelessWidget {
-  const _SearchField({
-    required this.fieldKey,
-    required this.controller,
-    required this.onChanged,
-  });
-  final Key fieldKey;
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final shape = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide.none,
-    );
-    return TextField(
-      key: fieldKey,
-      controller: controller,
-      onChanged: onChanged,
-      textInputAction: TextInputAction.search,
-      style: Theme.of(context).textTheme.bodyLarge,
-      decoration: InputDecoration(
-        hintText: 'Search Calls',
-        isDense: true,
-        filled: true,
-        fillColor: colors.surfaceContainerHigh,
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-        border: shape,
-        enabledBorder: shape,
-        focusedBorder: shape,
-        prefixIcon: Icon(
-          Icons.search_rounded,
-          size: 20,
-          color: colors.onSurfaceVariant,
-        ),
-        prefixIconConstraints: const BoxConstraints(minWidth: 36),
-        suffixIcon: controller.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: 'Clear search',
-                onPressed: () {
-                  controller.clear();
-                  onChanged('');
-                },
-                icon: Icon(
-                  Icons.cancel_rounded,
-                  size: 18,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-        suffixIconConstraints: const BoxConstraints(
-          minWidth: 44,
-          minHeight: 36,
-        ),
-      ),
-    );
-  }
-}
 
 /// Equal-width call filters with the active tab marked by a blue underline.
 class _CallFilters extends StatelessWidget {

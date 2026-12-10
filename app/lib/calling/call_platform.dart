@@ -449,6 +449,10 @@ class CallPlatform extends ChangeNotifier {
       _quiet(() => _channel.invokeMethod<void>('fullScreenSettings'));
   Future<void> settings() =>
       _quiet(() => _channel.invokeMethod<void>('notificationSettings'));
+  Future<void> appSettings() =>
+      _quiet(() => _channel.invokeMethod<void>('appSettings'));
+  Future<bool> enableMicrophone() async =>
+      enabled && (await _voice?.requestMicrophone() == true);
   Future<void> ringtoneSettings() =>
       _quiet(() => _channel.invokeMethod<void>('ringtoneSettings'));
   Future<Map<String, bool>> soundSettings() async {

@@ -55,7 +55,7 @@ def main():
         for start in (0.05, 2.35)
         for offset, length, pitch in ((0, .32, c), (.24, .32, e), (.48, .55, g), (.95, .38, e))
     ])
-    clip('calling', 2.4, [note(.05, .12, c, .28), note(.24, .15, e, .25)])
+    clip('calling', 2.8, [note(.05, .16, c / 2, .42), note(.27, .18, g / 2, .38)])
     clip('ringback', 6, [(0, 2, (440, 480), .5, False)])
     clip('connected', .3, [note(0, .14, c), note(.10, .18, g)])
     clip('ended', .38, [note(0, .16, e), note(.15, .20, c)])

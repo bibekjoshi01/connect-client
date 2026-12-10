@@ -244,14 +244,14 @@ class AppSearchBar extends StatelessWidget {
     super.key,
     required this.controller,
     required this.hint,
-    required this.avatarName,
     required this.onChanged,
+    this.avatarName,
     this.onAvatar,
     this.fieldKey,
   });
   final TextEditingController controller;
   final String hint;
-  final String avatarName;
+  final String? avatarName;
   final ValueChanged<String> onChanged;
   final VoidCallback? onAvatar;
   final Key? fieldKey;
@@ -287,27 +287,29 @@ class AppSearchBar extends StatelessWidget {
           child: Icon(Icons.search_rounded, size: 22),
         ),
         prefixIconConstraints: const BoxConstraints(minWidth: 52),
-        suffixIcon: Padding(
-          padding: const EdgeInsets.only(right: 10),
-          child: controller.text.isNotEmpty
-              ? IconButton(
-                  tooltip: 'Clear search',
-                  onPressed: () {
-                    controller.clear();
-                    onChanged('');
-                  },
-                  icon: const Icon(Icons.close_rounded),
-                )
-              : Semantics(
-                  button: onAvatar != null,
-                  label: 'Account',
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: onAvatar,
-                    child: PersonAvatar(avatarName, radius: 18),
-                  ),
-                ),
-        ),
+        suffixIcon: controller.text.isEmpty && avatarName == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: controller.text.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          controller.clear();
+                          onChanged('');
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      )
+                    : Semantics(
+                        button: onAvatar != null,
+                        label: 'Account',
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: onAvatar,
+                          child: PersonAvatar(avatarName!, radius: 18),
+                        ),
+                      ),
+              ),
         suffixIconConstraints: const BoxConstraints(minHeight: 36),
       ),
     );

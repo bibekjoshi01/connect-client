@@ -291,6 +291,11 @@ cannot adopt an older pending call. Token registration is idempotent, bounded,
 generation-bound and cancelled on logout/disposal. Late end hints only cancel
 unverified notifications, never a verified call. Notification nonces are not
 account credentials. OS Force stop and manufacturer battery rules remain limits.
+Call Setup offers Android controls for call notifications, microphone access,
+full-screen lock-screen alerts and app battery settings. The lock-screen permission
+is optional. A standard notification offers Answer and Decline when full-screen
+alerts are unavailable. An incoming alert remains actionable while the app restores
+signaling and waits for the authenticated invite.
 
 Notification Answer is retained across Activity resume and signaling reconnect
 until a matching call snapshot arrives on the current authenticated connection.

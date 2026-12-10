@@ -65,6 +65,7 @@ boot(
   FakeMediaConnection? media,
   bool ready = true,
   MemoryContactsStore? contacts,
+  CallPlatform? platform,
 }) async {
   final socket = FakeSignalConnection();
   final calls = CallController(connect: (_) async => socket);
@@ -77,6 +78,7 @@ boot(
     ConnectApp(
       auth: auth,
       calls: calls,
+      platform: platform,
       voice: fixtureVoice(
         calls,
         () => auth.session,
@@ -102,6 +104,63 @@ boot(
 }
 
 void main() {
+  testWidgets(
+    'call setup prompts without requesting Android access until tapped',
+    (tester) async {
+      const channel = MethodChannel('test/call_setup');
+      var notifications = false;
+      var backgroundRestricted = true;
+      final requests = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        switch (call.method) {
+          case 'capabilities':
+            return {
+              'push': false,
+              'notifications': notifications,
+              'incoming_channel': true,
+              'microphone': true,
+              'background_restricted': backgroundRestricted,
+            };
+          case 'notificationPermission':
+            requests.add(call.method);
+            return notifications = true;
+          case 'appSettings':
+            requests.add(call.method);
+            backgroundRestricted = false;
+        }
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+
+      await boot(
+        tester,
+        platform: CallPlatform(channel: channel, enabled: true),
+      );
+      await tap(tester, 'review-call-permissions');
+      expect(requests, isEmpty);
+      await tap(tester, 'enable-call-notifications');
+      final background = find.text('Background Activity');
+      await tester.ensureVisible(background);
+      await tester.pumpAndSettle();
+      await tester.tap(background);
+      await tester.pumpAndSettle();
+      expect(requests, ['notificationPermission', 'appSettings']);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('review-call-permissions')),
+        findsNothing,
+      );
+    },
+  );
+
   testWidgets('background notification Answer resumes into connected call UI', (
     tester,
   ) async {
@@ -726,11 +785,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getCenter(peer), position);
       expect(socket.commands, isEmpty);
-      await tester.drag(
+      final decline = tester.getCenter(find.byKey(const ValueKey('end-call')));
+      final answer = tester.getCenter(
         find.byKey(const ValueKey('accept-call')),
-        const Offset(0, -140),
       );
-      await tester.pumpAndSettle();
+      expect(decline.dx, lessThan(answer.dx));
+      expect(decline.dy, answer.dy);
+      await tap(tester, 'accept-call');
       expect(socket.commands.single['type'], 'accept');
       socket.event(
         SignalEvent(

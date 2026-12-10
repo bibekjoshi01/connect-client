@@ -7,7 +7,7 @@ Python standard library. No third-party recordings or audio service is used.
 
 - Keypad: 75 ms Android DTMF tones, only when a digit is actually entered. Respect
   the app switch, Android dial-pad preference, silent/vibrate and Do Not Disturb.
-- Calling: a quiet C/E pulse while an outgoing invitation is being established.
+- Calling: two short, low notes while an outgoing invitation is being established.
 - Ringing: familiar 440/480 Hz, two seconds on/four off, only after the server
   confirms the recipient presented its incoming alert. Calling is not ringback.
 - Incoming: the phone's default call ringtone, owned by the incoming notification

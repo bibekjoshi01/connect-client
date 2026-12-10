@@ -300,51 +300,35 @@ class CallScreen extends StatelessWidget {
                             ),
                           )
                         else if (incoming)
-                          Padding(
-                            padding: EdgeInsets.zero,
-                            child: Column(
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: 18,
-                                        ),
-                                        child: _RoundAction(
-                                          controlKey: const ValueKey(
-                                            'end-call',
-                                          ),
-                                          label: 'Decline',
-                                          icon: Icons.call_end_rounded,
-                                          color: AppTheme.endColor,
-                                          onPressed: calls.ending || calls.busy
-                                              ? null
-                                              : calls.end,
-                                        ),
-                                      ),
-                                    ),
-                                    _AnswerTrack(
-                                      height: compact ? 184 : 250,
-                                      onAccept:
-                                          calls.busy || voice.permissionPending
-                                          ? null
-                                          : () => unawaited(voice.accept()),
-                                    ),
-                                    const Expanded(child: SizedBox()),
-                                  ],
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _RoundAction(
+                                  controlKey: const ValueKey('end-call'),
+                                  label: 'Decline',
+                                  icon: Icons.call_end_rounded,
+                                  color: AppTheme.endColor,
+                                  onPressed: calls.ending || calls.busy
+                                      ? null
+                                      : calls.end,
                                 ),
-                                const SizedBox(height: 18),
-                                const Text(
-                                  'Swipe up to answer',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: white70,
-                                  ),
+                              ),
+                              Expanded(
+                                child: _RoundAction(
+                                  controlKey: const ValueKey('accept-call'),
+                                  label: 'Answer',
+                                  icon: Icons.call_rounded,
+                                  color: AppTheme.callColor,
+                                  onPressed:
+                                      calls.ending ||
+                                          calls.busy ||
+                                          voice.permissionPending
+                                      ? null
+                                      : () => unawaited(voice.accept()),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           )
                         else
                           Padding(
@@ -594,81 +578,6 @@ class _RingedAvatar extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// Swipe-up (or tap) answer track from the Figma incoming-call screen.
-class _AnswerTrack extends StatefulWidget {
-  const _AnswerTrack({required this.onAccept, required this.height});
-  final VoidCallback? onAccept;
-  final double height;
-  @override
-  State<_AnswerTrack> createState() => _AnswerTrackState();
-}
-
-class _AnswerTrackState extends State<_AnswerTrack> {
-  double get _travel => widget.height - 100;
-  double _offset = 0;
-
-  void _end() {
-    final accept = _offset <= -_travel * .6;
-    setState(() => _offset = 0);
-    if (accept) widget.onAccept?.call();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onAccept != null;
-    return Container(
-      width: 100,
-      height: widget.height,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: .08),
-        borderRadius: BorderRadius.circular(50),
-      ),
-      child: Stack(
-        alignment: Alignment.topCenter,
-        children: [
-          for (final (i, top) in [(0, .18), (1, .34), (2, .49)])
-            Positioned(
-              top: top * widget.height,
-              child: Icon(
-                Icons.keyboard_arrow_up_rounded,
-                size: 24,
-                color: Colors.white.withValues(alpha: .3 + i * .3),
-              ),
-            ),
-          AnimatedPositioned(
-            duration: _offset == 0
-                ? const Duration(milliseconds: 180)
-                : Duration.zero,
-            top: widget.height - 90 + _offset,
-            child: GestureDetector(
-              onVerticalDragUpdate: enabled
-                  ? (d) => setState(
-                      () => _offset = (_offset + d.delta.dy).clamp(-_travel, 0),
-                    )
-                  : null,
-              onVerticalDragEnd: enabled ? (_) => _end() : null,
-              child: IconButton.filled(
-                key: const ValueKey('accept-call'),
-                tooltip: 'Accept',
-                onPressed: widget.onAccept,
-                style: IconButton.styleFrom(
-                  backgroundColor: AppTheme.callColor,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: AppTheme.callColor.withValues(
-                    alpha: .4,
-                  ),
-                  fixedSize: const Size(80, 80),
-                ),
-                icon: const Icon(Icons.call_outlined, size: 32),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _RoundAction extends StatelessWidget {

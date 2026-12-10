@@ -15,6 +15,7 @@ import '../contacts/contacts.dart';
 import '../screens/contacts_screen.dart';
 import '../screens/new_call_screen.dart';
 import '../screens/settings_screen.dart';
+import '../screens/settings_pages.dart';
 import '../screens/recents_screen.dart';
 import '../recents/recents.dart';
 import '../auth/auth_api.dart';
@@ -437,18 +438,20 @@ class _AppHome extends StatefulWidget {
   State<_AppHome> createState() => _AppHomeState();
 }
 
-class _AppHomeState extends State<_AppHome> {
+class _AppHomeState extends State<_AppHome> with WidgetsBindingObserver {
   // Tab order: Keypad 0, Recents 1, Contacts 2, Settings 3.
   static const _keypad = 0, _contactsPage = 2, _settingsPage = 3;
-  bool _needsNotifications = false;
+  bool _needsCallSetup = false;
+  bool _dismissedCallSetup = false;
   int _selectedPage = _keypad;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.platform.addListener(_incomingChanged);
     widget.contacts.addListener(_incomingChanged);
-    unawaited(_refreshNotifications());
+    unawaited(_refreshCallSetup());
   }
 
   void _incomingChanged() {
@@ -457,27 +460,37 @@ class _AppHomeState extends State<_AppHome> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.platform.removeListener(_incomingChanged);
     widget.contacts.removeListener(_incomingChanged);
     super.dispose();
   }
 
-  Future<void> _refreshNotifications() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refreshCallSetup());
+  }
+
+  Future<void> _refreshCallSetup() async {
     final flags = await widget.platform.capabilities();
     if (mounted) {
-      setState(() => _needsNotifications = flags['notifications'] == false);
+      setState(() {
+        _needsCallSetup =
+            flags['notifications'] == false ||
+            flags['incoming_channel'] == false ||
+            flags['microphone'] == false ||
+            flags['background_restricted'] == true;
+      });
     }
   }
 
-  Future<void> _enableCalls() async {
-    await widget.platform.enableNotifications();
-    await _refreshNotifications();
-    if (_needsNotifications && mounted) {
-      showFeedback(
-        context,
-        'Allow call notifications in Android settings to receive incoming calls.',
-      );
-    }
+  Future<void> _openCallSetup() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PreferencesScreen(platform: widget.platform),
+      ),
+    );
+    if (mounted) await _refreshCallSetup();
   }
 
   void _dial(String cidn) {
@@ -538,13 +551,20 @@ class _AppHomeState extends State<_AppHome> {
                   ),
                 ],
               ),
-            if (_needsNotifications)
+            if (_needsCallSetup &&
+                !_dismissedCallSetup &&
+                widget.calls.call == null)
               MaterialBanner(
-                content: const Text('Enable notifications for incoming calls.'),
+                content: const Text('Review your call permissions.'),
                 actions: [
                   TextButton(
-                    onPressed: _enableCalls,
-                    child: const Text('Enable'),
+                    onPressed: () => setState(() => _dismissedCallSetup = true),
+                    child: const Text('Later'),
+                  ),
+                  TextButton(
+                    key: const ValueKey('review-call-permissions'),
+                    onPressed: _openCallSetup,
+                    child: const Text('Review'),
                   ),
                 ],
               ),
@@ -599,6 +619,8 @@ class _AppHomeState extends State<_AppHome> {
                     recents: widget.recents,
                     contacts: widget.contacts,
                     onCall: _dial,
+                    username: widget.username,
+                    onAvatar: () => _select(_settingsPage),
                   ),
                   ContactsScreen(
                     contacts: widget.contacts,

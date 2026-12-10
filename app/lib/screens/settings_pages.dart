@@ -141,14 +141,25 @@ class _PreferencesScreenState extends State<PreferencesScreen>
     }
   }
 
-  Future<void> _enable() async {
+  Future<void> _requestPermission(
+    Future<bool> Function() request,
+    String message,
+    VoidCallback openSettings,
+  ) async {
     setState(() => _busy = true);
-    final allowed = await widget.platform.enableNotifications();
+    final allowed = await request();
     await _refresh();
     if (mounted) {
       setState(() => _busy = false);
       if (!allowed) {
-        showFeedback(context, 'Enable call notifications in Android settings.');
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(message),
+            action: SnackBarAction(label: 'Settings', onPressed: openSettings),
+          ),
+        );
       }
     }
   }
@@ -159,28 +170,81 @@ class _PreferencesScreenState extends State<PreferencesScreen>
     body: SafeArea(
       child: PageContent(
         children: [
-          const SectionLabel('Notifications'),
+          const SectionLabel('Call Setup'),
           GroupCard(
             children: [
               ListTile(
                 key: const ValueKey('enable-call-notifications'),
                 leading: const Icon(Icons.notifications_none_rounded),
                 title: const Text('Call Notifications'),
-                subtitle: Text(_flags['notifications'] == true ? 'On' : 'Off'),
+                subtitle: Text(
+                  _flags['notifications'] == true &&
+                          _flags['incoming_channel'] != false
+                      ? 'On'
+                      : 'Allow incoming call alerts.',
+                ),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: !_busy && widget.platform.enabled
-                    ? (_flags['notifications'] == true
-                          ? widget.platform.settings
-                          : _enable)
+                    ? switch ((
+                        _flags['notifications'],
+                        _flags['incoming_channel'],
+                      )) {
+                        (true, false) => widget.platform.ringtoneSettings,
+                        (true, _) => widget.platform.settings,
+                        _ => () => _requestPermission(
+                          widget.platform.enableNotifications,
+                          'Allow notifications to receive call alerts.',
+                          widget.platform.settings,
+                        ),
+                      }
+                    : null,
+              ),
+              ListTile(
+                key: const ValueKey('enable-call-microphone'),
+                leading: const Icon(Icons.mic_none_rounded),
+                title: const Text('Microphone'),
+                subtitle: Text(
+                  _flags['microphone'] == true
+                      ? 'Allowed'
+                      : 'Allow so people can hear you on calls.',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: !_busy && widget.platform.enabled
+                    ? (_flags['microphone'] == true
+                          ? widget.platform.appSettings
+                          : () => _requestPermission(
+                              widget.platform.enableMicrophone,
+                              'Allow the microphone to talk on calls.',
+                              widget.platform.appSettings,
+                            ))
                     : null,
               ),
               ListTile(
                 leading: const Icon(Icons.lock_outline_rounded),
                 title: const Text('Lock Screen'),
-                subtitle: Text(_flags['full_screen'] == true ? 'On' : 'Off'),
+                subtitle: Text(
+                  _flags['full_screen'] == true
+                      ? 'Full-screen alerts allowed'
+                      : 'Allow incoming calls to appear full screen.',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap:
+                    widget.platform.enabled &&
+                        _flags['full_screen_settings'] == true
+                    ? widget.platform.fullScreenSettings
+                    : null,
+              ),
+              ListTile(
+                leading: const Icon(Icons.battery_charging_full_rounded),
+                title: const Text('Background Activity'),
+                subtitle: Text(
+                  _flags['background_restricted'] == true
+                      ? 'Restricted. Allow background activity under Battery.'
+                      : 'Check Battery settings if calls arrive late.',
+                ),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: widget.platform.enabled
-                    ? widget.platform.fullScreenSettings
+                    ? widget.platform.appSettings
                     : null,
               ),
             ],
@@ -204,9 +268,7 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                 key: const ValueKey('call-sounds'),
                 secondary: const Icon(Icons.graphic_eq_rounded),
                 title: const Text('Call Sounds'),
-                subtitle: const Text(
-                  'Calling, connection and call-ended tones.',
-                ),
+                subtitle: const Text('Calling, ringing and other call tones.'),
                 value: _sounds['call_sounds'] ?? true,
                 onChanged: widget.platform.enabled && !_busy
                     ? (value) => _setSound('call_sounds', value)

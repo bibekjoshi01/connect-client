@@ -2,6 +2,7 @@ package dev.connect.connect_mobile
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -219,11 +220,7 @@ class CallSystem(private val app: ConnectApplication) {
                     result.success(activity != null)
                 }
                 "verifiedIdle" -> {
-                    if (current == null) {
-                        ringingHint = null
-                        manager.cancel(INCOMING_ID)
-                        (activity as? MainActivity)?.showCallOverLock(false)
-                    }
+                    clearStalePushAlert()
                     result.success(null)
                 }
                 "isForeground" -> result.success(activity != null)
@@ -256,6 +253,10 @@ class CallSystem(private val app: ConnectApplication) {
                                     NotificationManager.IMPORTANCE_NONE),
                             "full_screen" to
                                 (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
+                            "full_screen_settings" to (Build.VERSION.SDK_INT >= 34),
+                            "microphone" to (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED),
+                            "background_restricted" to
+                                (Build.VERSION.SDK_INT >= 28 && app.getSystemService(ActivityManager::class.java).isBackgroundRestricted),
                             "push" to com.google.firebase.FirebaseApp.getApps(app).isNotEmpty(),
                         )
                     )
@@ -282,6 +283,12 @@ class CallSystem(private val app: ConnectApplication) {
                     activity?.startActivity(
                         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                    )
+                    result.success(null)
+                }
+                "appSettings" -> {
+                    activity?.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
                     )
                     result.success(null)
                 }
@@ -331,10 +338,10 @@ class CallSystem(private val app: ConnectApplication) {
             current = current!!.copy(connectedAt = System.currentTimeMillis())
         activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
         (activity as? MainActivity)?.showCallOverLock(true)
-        manager.cancel(INCOMING_ID)
         val presented =
             try {
                 manager.notify(ONGOING_ID, notification(current!!))
+                manager.cancel(INCOMING_ID)
                 manager.areNotificationsEnabled() &&
                     manager.getNotificationChannel(incomingChannelId)?.importance !=
                         NotificationManager.IMPORTANCE_NONE
@@ -404,6 +411,15 @@ class CallSystem(private val app: ConnectApplication) {
             if (terminal.size >= 16) terminal.removeFirst()
             terminal.addLast(id)
         }
+    }
+
+    internal fun clearStalePushAlert() {
+        // Ready can arrive just before a restored invite. Keep a live push alert
+        // actionable until its deadline or a terminal hint.
+        if (current != null || (ringingHint?.deadline ?: 0L) > System.currentTimeMillis()) return
+        ringingHint = null
+        manager.cancel(INCOMING_ID)
+        (activity as? MainActivity)?.showCallOverLock(false)
     }
 
     internal fun serviceStarted(service: Service) {

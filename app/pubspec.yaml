@@ -1,7 +1,7 @@
 name: connect_mobile
 description: "Connect Android application with CIDN account authentication."
 publish_to: 'none'
-version: 0.2.16+18
+version: 0.3.0+20
 
 environment:
   sdk: ^3.13.7

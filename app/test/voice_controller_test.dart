@@ -218,20 +218,29 @@ void main() {
     expect(f.audio.speakerOn, isTrue);
     expect(f.voice.speaker, isTrue);
   });
-  test('permission denial blocks dialing and rejects an incoming call without recording', () async {
-    final f = VoiceFixture();
-    await f.ready();
-    f.audio.allowed = false;
-    await f.voice.dial(peerCidn);
-    expect(f.socket.commands, isEmpty);
-    expect(f.audio.starts, 0);
-    f.socket.event(
-      SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
-    );
-    await f.voice.accept();
-    expect(f.socket.commands.last['type'], 'reject');
-    expect(f.audio.starts, 0);
-  });
+  test(
+    'permission denial keeps the invite available without starting capture',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      f.audio.allowed = false;
+      await f.voice.dial(peerCidn);
+      expect(f.socket.commands, isEmpty);
+      expect(f.audio.starts, 0);
+      f.socket.event(
+        SignalEvent(type: 'call', call: callSnapshot(incoming: true)),
+      );
+      await f.voice.accept();
+      expect(f.socket.commands, isEmpty);
+      expect(f.calls.call!.phase, CallPhase.ringing);
+      expect(f.calls.message, 'Allow microphone access to answer.');
+      expect(f.audio.starts, 0);
+      f.audio.allowed = true;
+      await f.voice.accept();
+      expect(f.socket.commands.single['type'], 'accept');
+      expect(f.audio.starts, 0); // Capture still requires server acceptance.
+    },
+  );
   test('established media resumes with the same consent and preserves mute/speaker', () async {
     final restored = FakeMediaConnection();
     var connections = 0;

@@ -82,6 +82,16 @@ class IncomingPushReceiverTest {
     }
 
     @Test
+    fun signalingReadyDoesNotClearAnIncomingAlertBeforeTheInviteArrives() {
+        receiver.onMessageReceived(message())
+        app.calls.clearStalePushAlert()
+        assertNotNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        receiver.onMessageReceived(message(kind = "call_ended"))
+        assertNull(shadowOf(notifications).getNotification(CallSystem.INCOMING_ID))
+        assertNull(app.audio)
+    }
+
+    @Test
     fun notificationOpenCannotOverwriteAnExplicitAnswer() {
         receiver.onMessageReceived(message())
         val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)

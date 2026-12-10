@@ -65,7 +65,8 @@ class VoiceController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<bool> _allowMicrophone() {
+  Future<bool> requestMicrophone() {
+    if (_disposed) return Future.value(false);
     if (_permission != null) return _permission!;
     _permission =
         (() async {
@@ -92,7 +93,7 @@ class VoiceController extends ChangeNotifier {
       return;
     }
     if (calls.call != null && !calls.call!.ended) return;
-    final allowed = await _allowMicrophone();
+    final allowed = await requestMicrophone();
     if (_disposed || session()?.token != current?.token) return;
     if (!allowed) {
       calls.showMessage(
@@ -114,7 +115,7 @@ class VoiceController extends ChangeNotifier {
         current.phase != CallPhase.ringing) {
       return;
     }
-    final allowed = await _allowMicrophone();
+    final allowed = await requestMicrophone();
     if (_disposed ||
         calls.call?.id != current.id ||
         calls.call?.phase != CallPhase.ringing ||
@@ -123,9 +124,7 @@ class VoiceController extends ChangeNotifier {
       return;
     }
     if (!allowed) {
-      message = 'Microphone permission is required to accept a voice call.';
-      calls.end();
-      _emit();
+      calls.showMessage('Allow microphone access to answer.');
       return;
     }
     _consentId = current.id;
@@ -220,7 +219,7 @@ class VoiceController extends ChangeNotifier {
         peerCidn: call.peerCidn,
         incoming: call.incoming,
       );
-      final allowed = await _allowMicrophone();
+      final allowed = await requestMicrophone();
       if (!_current(epoch)) return;
       if (!allowed) {
         _fail('permission');

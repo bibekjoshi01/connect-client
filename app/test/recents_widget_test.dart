@@ -220,7 +220,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(recents.records, [second]);
       expect(await store.read(), [second]);
-      expect(find.text('Recents'), findsOneWidget);
+      expect(find.text('Recents'), findsNothing);
       expect(calls, isEmpty);
     },
   );
@@ -235,7 +235,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('cancel-recent-selection')));
     await tester.pumpAndSettle();
-    expect(find.text('Recents'), findsOneWidget);
+    expect(find.text('Recents'), findsNothing);
     expect(recents.records, [record]);
     await tester.longPress(rowFor(record));
     await tester.pumpAndSettle();
