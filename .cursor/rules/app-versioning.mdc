@@ -1,0 +1,13 @@
+---
+description: Increment the installed application version when delivering a changed client build.
+alwaysApply: true
+---
+
+# Application versioning
+
+- Before delivering an app update with code, UI, asset or behavior changes, increment both the patch version and build number in `app/pubspec.yaml`.
+- Stay in the `0.2.x` series until the user requests or approves a different minor/major release. Example: `0.2.1+3` becomes `0.2.2+4` for the next delivered update.
+- Several edits belonging to the same update use one version bump. Test runs and rebuilds of that same update do not bump it again.
+- Keep the build number strictly increasing. Android already derives `versionName` and `versionCode` from Flutter; do not hard-code separate Android values.
+- Rebuild the APK and inspect its packaged version before reporting delivery. Include the version in the final update.
+- Native library, dependency and server protocol versions are independent; do not change them merely to bump the installed app version.

@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -50,6 +49,7 @@ class CallSystem(private val app: ConnectApplication) {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val manager = app.getSystemService(NotificationManager::class.java)
+    private val incomingChannelId = IncomingCallChannel.create(app)
     private var channel: MethodChannel? = null
     private var activity: Activity? = null
     private var notificationsPermission: MethodChannel.Result? = null
@@ -95,18 +95,6 @@ class CallSystem(private val app: ConnectApplication) {
     }
 
     init {
-        val ring =
-            NotificationChannel(
-                "connect_incoming",
-                "Incoming calls",
-                NotificationManager.IMPORTANCE_HIGH,
-            )
-        ring.setSound(
-            ConnectRingtoneProvider.soundUri(app.packageName),
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build(),
-        )
-        ring.enableVibration(true)
-        manager.createNotificationChannel(ring)
         manager.createNotificationChannel(
             NotificationChannel(
                 "connect_ongoing",
@@ -154,10 +142,6 @@ class CallSystem(private val app: ConnectApplication) {
                     result.success(null)
                 }
                 "soundSettings" -> result.success(sounds.settings())
-                "exportRingtone" -> {
-                    val host = activity as? MainActivity
-                    if (host == null) result.success(false) else host.exportRingtone(result)
-                }
                 "setSoundSetting" -> {
                     val name = call.argument<String>("name").orEmpty()
                     val enabled = call.argument<Boolean>("enabled")
@@ -267,7 +251,7 @@ class CallSystem(private val app: ConnectApplication) {
                         mapOf(
                             "notifications" to manager.areNotificationsEnabled(),
                             "incoming_channel" to
-                                (manager.getNotificationChannel("connect_incoming")?.importance !=
+                                (manager.getNotificationChannel(incomingChannelId)?.importance !=
                                     NotificationManager.IMPORTANCE_NONE),
                             "full_screen" to
                                 (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
@@ -304,7 +288,7 @@ class CallSystem(private val app: ConnectApplication) {
                     activity?.startActivity(
                         Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
-                            .putExtra(Settings.EXTRA_CHANNEL_ID, "connect_incoming")
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, incomingChannelId)
                     )
                     result.success(null)
                 }
@@ -350,7 +334,7 @@ class CallSystem(private val app: ConnectApplication) {
             try {
                 manager.notify(ONGOING_ID, notification(current!!))
                 manager.areNotificationsEnabled() &&
-                    manager.getNotificationChannel("connect_incoming")?.importance !=
+                    manager.getNotificationChannel(incomingChannelId)?.importance !=
                         NotificationManager.IMPORTANCE_NONE
             } catch (_: SecurityException) {
                 false
@@ -689,7 +673,7 @@ class CallSystem(private val app: ConnectApplication) {
         val name = "Connect"
         if (
             !manager.areNotificationsEnabled() ||
-                manager.getNotificationChannel("connect_incoming")?.importance ==
+                manager.getNotificationChannel(incomingChannelId)?.importance ==
                     NotificationManager.IMPORTANCE_NONE
         )
             return "notifications_disabled"
@@ -725,7 +709,7 @@ class CallSystem(private val app: ConnectApplication) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         val builder =
-            NotificationCompat.Builder(app, if (incoming) "connect_incoming" else "connect_ongoing")
+            NotificationCompat.Builder(app, if (incoming) incomingChannelId else "connect_ongoing")
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle(person.name)
                 .setContentText(

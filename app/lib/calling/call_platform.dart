@@ -448,15 +448,6 @@ class CallPlatform extends ChangeNotifier {
       _quiet(() => _channel.invokeMethod<void>('notificationSettings'));
   Future<void> ringtoneSettings() =>
       _quiet(() => _channel.invokeMethod<void>('ringtoneSettings'));
-  Future<bool?> exportRingtone() async {
-    if (!enabled) return false;
-    try {
-      return await _channel.invokeMethod<bool>('exportRingtone');
-    } catch (_) {
-      return false;
-    }
-  }
-
   Future<Map<String, bool>> soundSettings() async {
     if (!enabled) return {};
     try {

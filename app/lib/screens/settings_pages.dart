@@ -141,22 +141,6 @@ class _PreferencesScreenState extends State<PreferencesScreen>
     }
   }
 
-  Future<void> _saveRingtone() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    final saved = await widget.platform.exportRingtone();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (saved == true) {
-      showFeedback(
-        context,
-        'Saved. Choose Connect.wav in Ringtone & Vibration.',
-      );
-    } else if (saved == false) {
-      showFeedback(context, 'Could not save the ringtone. Please try again.');
-    }
-  }
-
   Future<void> _enable() async {
     setState(() => _busy = true);
     final allowed = await widget.platform.enableNotifications();
@@ -235,15 +219,6 @@ class _PreferencesScreenState extends State<PreferencesScreen>
                 onTap: widget.platform.enabled
                     ? widget.platform.ringtoneSettings
                     : null,
-              ),
-              ListTile(
-                key: const ValueKey('save-connect-ringtone'),
-                leading: const Icon(Icons.download_rounded),
-                title: const Text('Save Connect Ringtone'),
-                subtitle: const Text(
-                  'Save the original tone, then choose it in Ringtone & Vibration.',
-                ),
-                onTap: widget.platform.enabled && !_busy ? _saveRingtone : null,
               ),
             ],
           ),
@@ -359,6 +334,10 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Your Device Emojis'),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 24,
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

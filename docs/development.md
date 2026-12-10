@@ -29,6 +29,10 @@ bottom bar, with labels below icons and a capsule around the selected item. The 
 reserves its own space so it never covers the keypad's call controls. The shared
 Android theme and Recents screen use Telegram-inspired blue accents, native Roboto,
 flat list surfaces and regular/medium typography; Connect retains its own identity.
+Appearance (Light, Dark or Use Device Setting) is a device-wide preference in
+Android private app preferences. It loads before Flutter's first frame and survives
+app/process restarts and sign-out. Theme writes are serialized; credentials and
+account data do not enter this preference store.
 Keypad opens by default and retains its input across tab changes;
 long-press its number to paste a CIDN. The numeric keypad fits the viewport without
 scrolling and places its controls beside the keys in landscape. Recents lists calls

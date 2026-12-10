@@ -332,6 +332,7 @@ void main() {
     }
     await tapVisible(tester, find.text('Notifications & Sounds'));
     expect(find.text('Ringtone & Vibration'), findsOneWidget);
+    expect(find.text('Save Connect Ringtone'), findsNothing);
     expect(find.byType(SwitchListTile), findsNWidgets(2));
     for (final key in ['keypad-tones', 'call-sounds']) {
       final toggle = tester.widget<SwitchListTile>(find.byKey(ValueKey(key)));

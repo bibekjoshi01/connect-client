@@ -25,6 +25,7 @@ import '../screens/recovery_codes_screen.dart';
 import '../ui/app_theme.dart';
 import '../ui/bottom_navigation.dart';
 import '../ui/components.dart';
+import 'theme_preferences.dart';
 
 class ConnectApp extends StatefulWidget {
   const ConnectApp({
@@ -35,6 +36,8 @@ class ConnectApp extends StatefulWidget {
     this.platform,
     this.contactsStore,
     this.recentsStore,
+    this.initialThemeMode = ThemeMode.light,
+    this.themePreferences = const ThemePreferences(),
   });
 
   /// The app owns and disposes this controller, including injected instances.
@@ -48,6 +51,8 @@ class ConnectApp extends StatefulWidget {
   final CallPlatform? platform;
   final ContactsStoreFactory? contactsStore;
   final RecentsStoreFactory? recentsStore;
+  final ThemeMode initialThemeMode;
+  final ThemePreferences themePreferences;
   @override
   State<ConnectApp> createState() => _ConnectAppState();
 }
@@ -60,7 +65,8 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   bool _callRouteVisible = false;
   bool _inForeground = true;
   final _navigator = GlobalKey<NavigatorState>();
-  ThemeMode _themeMode = ThemeMode.light;
+  late ThemeMode _themeMode;
+  Future<void> _themeWrite = Future<void>.value();
   Timer? _validation;
   String? _lastToken;
   bool _hadCodes = false;
@@ -72,6 +78,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _themeMode = widget.initialThemeMode;
     final api = AuthApi();
     _auth =
         widget.auth ??
@@ -330,7 +337,7 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         );
         return _auth.session?.profile.username;
       },
-      onThemeChanged: (mode) => setState(() => _themeMode = mode),
+      onThemeChanged: _changeTheme,
       onLogout: () async {
         try {
           await _auth.logout();
@@ -339,6 +346,28 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
         }
       },
     );
+  }
+
+  void _changeTheme(ThemeMode mode) {
+    if (mode == _themeMode) return;
+    setState(() => _themeMode = mode);
+    // Serialize quick changes so an older disk write cannot win over the last tap.
+    _themeWrite = _themeWrite.then((_) async {
+      try {
+        await widget.themePreferences.write(mode);
+      } catch (_) {
+        final feedbackContext = _navigator.currentContext;
+        if (mounted &&
+            _themeMode == mode &&
+            feedbackContext != null &&
+            feedbackContext.mounted) {
+          showFeedback(
+            feedbackContext,
+            'Could not save appearance. Please try again.',
+          );
+        }
+      }
+    });
   }
 
   @override

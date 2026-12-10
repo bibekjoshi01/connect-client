@@ -53,6 +53,7 @@ class IncomingPushReceiverTest {
         assertNotNull(notification)
         assertEquals("Connect", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(Notification.CATEGORY_CALL, notification.category)
+        assertEquals(IncomingCallChannel.ID, notification.channelId)
         assertNotNull(notification.contentIntent)
         assertNotNull(notification.fullScreenIntent)
         assertTrue(notification.actions.size >= 2)

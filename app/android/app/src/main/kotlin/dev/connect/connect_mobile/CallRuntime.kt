@@ -25,6 +25,7 @@ class ConnectApplication : Application() {
         }
         val created = FlutterEngine(this)
         engine = created
+        AppearancePreferences(this).bind(MethodChannel(created.dartExecutor.binaryMessenger, "connect/preferences"))
         calls.bind(MethodChannel(created.dartExecutor.binaryMessenger, "connect/call_system"))
         audio =
             VoiceAudioHost(

@@ -10,7 +10,7 @@ Python standard library. No third-party recordings or audio service is used.
 - Calling: a quiet C/E pulse while an outgoing invitation is being established.
 - Ringing: familiar 440/480 Hz, two seconds on/four off, only after the server
   confirms the recipient presented its incoming alert. Calling is not ringback.
-- Incoming: an original C/E/G bell motif, owned by the incoming notification
+- Incoming: the phone's default call ringtone, owned by the incoming notification
   channel. Do not also start an in-app ringer, which would double the sound.
 - Connected/restored: one short ascending cue after verified media is active.
   Repeated snapshots and duration updates never replay it.
@@ -32,11 +32,14 @@ to the current playback generation. Dismissal, logout and engine restart release
 players and focus. Cosmetic sound failures never change call state.
 
 Notifications & Sounds provides separate Keypad Tones and Call Sounds switches.
-Incoming ringtone/vibration remains controlled by Android. New incoming channels
-default to Connect's ringtone via a stable, read-only content URI; app upgrades
-retain an existing channel's user choices. On an existing install, use Save Connect
-Ringtone, then choose the saved Connect.wav in Ringtone & Vibration. The export
-uses Android's document picker and needs no broad storage permission.
+Incoming ringtone/vibration remains controlled by Android. Ringtone & Vibration
+opens the incoming call channel's system settings directly; no file export or
+storage permission is needed. New channels use Android's symbolic default call
+ringtone URI, so they follow changes to the phone's default ringtone.
+On Android 11+, an untouched legacy channel using Connect's old bundled tone is
+migrated to the phone default. Customized, silent, disabled or older Android
+channels retain their settings. The read-only ringtone provider and old asset
+remain for compatibility with those channels. Existing user choices always win.
 
 References informing the design:
 

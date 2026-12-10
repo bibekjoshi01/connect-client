@@ -20,6 +20,7 @@ for current behavior, toolchains and the pinned server API.
 - Never disable TLS verification or invent cryptography/handshakes. Use reviewed protocol and cryptographic libraries; review peer media identity and trust assumptions before implementation.
 - Pin dependencies, validate input, bound resources and use timeouts. Preserve bundled font licenses.
 - Run relevant root Makefile checks and report unavailable checks honestly. Backend/host tests do not establish physical-device acceptance or reliable incoming-call delivery.
+- Bump the app patch version and build number in `app/pubspec.yaml` for each delivered app update; follow `.cursor/rules/app-versioning.mdc` and verify the packaged APK version.
 - Keep calling server-authoritative: no automatic command retries, connected audio requires both server-connected media and incoming native-accepted packets, no tokens in WebSocket URLs, and no background socket-delivery claims. Close idle sockets on pause; keep an active call in the Android foreground service. Stop on session loss and ignore stale connections/snapshots.
 - `make device-qa` creates live QA accounts and uses the isolated `.qa` Android package. Keep its process-identity guard, secret redaction and real secure-storage checks; never point destructive tests at a personal account or clear normal app data.
 
