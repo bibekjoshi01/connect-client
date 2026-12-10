@@ -8,6 +8,7 @@ import '../contacts/contacts.dart';
 import '../calling/ui_sounds.dart';
 import '../ui/cidn_format.dart';
 import '../ui/components.dart';
+import 'contact_picker_screen.dart';
 
 class NewCallScreen extends StatefulWidget {
   const NewCallScreen({
@@ -76,6 +77,21 @@ class _NewCallScreenState extends State<NewCallScreen> {
     }
   }
 
+  Future<void> _chooseContact() async {
+    final contacts = widget.contacts;
+    if (contacts == null) return;
+    final cidn = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => ContactPickerScreen(contacts: contacts),
+      ),
+    );
+    if (!mounted || widget.contacts != contacts || cidn == null) return;
+    setState(() {
+      _callId = cidn;
+      _error = null;
+    });
+  }
+
   void _dial() {
     final cidn = unformatCidn(_callId);
     final error = cidnError(cidn);
@@ -140,9 +156,6 @@ class _NewCallScreenState extends State<NewCallScreen> {
       ),
     );
   }
-
-  void _symbol() =>
-      setState(() => _error = 'CIDNs use digits only. Enter 10 digits.');
 
   Widget _identity(BuildContext context) {
     final theme = Theme.of(context);
@@ -212,31 +225,47 @@ class _NewCallScreenState extends State<NewCallScreen> {
   Widget _keys() => FittedBox(
     fit: BoxFit.scaleDown,
     child: SizedBox(
-      width: 274,
+      width: 290,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final row in ['123', '456', '789', '*0#'])
+          for (final row in ['123', '456', '789'])
             Padding(
-              padding: EdgeInsets.only(bottom: row == '*0#' ? 0 : 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   for (final character in row.split(''))
                     _DialKey(
-                      key: ValueKey(switch (character) {
-                        '*' => 'dial-star',
-                        '#' => 'dial-hash',
-                        _ => 'dial-$character',
-                      }),
+                      key: ValueKey('dial-$character'),
                       label: character,
-                      onPressed: character == '*' || character == '#'
-                          ? _symbol
-                          : () => _append(character),
+                      onPressed: () => _append(character),
                     ),
                 ],
               ),
             ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _DialKey(
+                key: const ValueKey('paste-cidn'),
+                label: 'Paste CIDN',
+                icon: Icons.content_paste_rounded,
+                onPressed: _paste,
+              ),
+              _DialKey(
+                key: const ValueKey('dial-0'),
+                label: '0',
+                onPressed: () => _append('0'),
+              ),
+              _DialKey(
+                key: const ValueKey('choose-contact'),
+                label: 'Choose Contact',
+                icon: Icons.person_search_outlined,
+                onPressed: widget.contacts == null ? null : _chooseContact,
+              ),
+            ],
+          ),
         ],
       ),
     ),
@@ -308,7 +337,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
           viewport.maxWidth >= 520 && viewport.maxWidth > viewport.maxHeight;
       final callHeight = viewport.maxHeight < 500 ? 56.0 : 68.0;
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: landscape ? 720 : 302),
@@ -341,7 +370,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   _identity(context),
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: 24),
                                   _keys(),
                                 ],
                               ),
@@ -349,7 +378,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 24),
                       _callControls(context, callHeight),
                     ],
                   ),
@@ -377,14 +406,20 @@ class _NewCallScreenState extends State<NewCallScreen> {
 }
 
 class _DialKey extends StatelessWidget {
-  const _DialKey({super.key, required this.label, required this.onPressed});
+  const _DialKey({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+  });
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return TextButton(
+    final button = TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
         enableFeedback: false,
@@ -399,16 +434,21 @@ class _DialKey extends StatelessWidget {
         shape: const CircleBorder(),
       ),
       child: Center(
-        child: Text(
-          label,
-          textScaler: TextScaler.noScaling,
-          style: TextStyle(
-            fontSize: label == '*' || label == '#' ? 30 : 32,
-            fontWeight: FontWeight.w300,
-            height: 1,
-          ),
-        ),
+        child: icon == null
+            ? Text(
+                label,
+                textScaler: TextScaler.noScaling,
+                style: const TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w300,
+                  height: 1,
+                ),
+              )
+            : Icon(icon, size: 26, semanticLabel: label),
       ),
     );
+    return icon == null
+        ? button
+        : Tooltip(message: label, excludeFromSemantics: true, child: button);
   }
 }

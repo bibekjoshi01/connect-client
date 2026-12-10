@@ -281,10 +281,7 @@ void main() {
       expect(find.text('888-888-8888'), findsOneWidget);
       expectDigits(tester, 10);
       await tapVisible(tester, find.byKey(const ValueKey('start-call')));
-      expect(
-        find.text('This CIDN is reserved because all ten digits are the same.'),
-        findsOneWidget,
-      );
+      expect(find.text('This CIDN is reserved.'), findsOneWidget);
       expect(attempts, isEmpty);
       await tester.longPress(find.byKey(const ValueKey('delete-call-id')));
       await tester.pumpAndSettle();
@@ -299,10 +296,24 @@ void main() {
   testWidgets('profile editing, themes, settings pages and logout', (
     tester,
   ) async {
+    const appInfo = MethodChannel('connect/app_info');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(appInfo, (
+      call,
+    ) async {
+      expect(call.method, 'readVersion');
+      return {'version': '9.8.7', 'build': '321'};
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        appInfo,
+        null,
+      ),
+    );
     await tester.pumpWidget(testApp(tester));
     await tester.pumpAndSettle();
     await enterAccount(tester);
     await menu(tester, 'home-tab');
+    expect(find.text('Connect 9.8.7 (321)'), findsOneWidget);
     await tapVisible(tester, find.byKey(const ValueKey('appearance')));
     await tapVisible(tester, find.byKey(const ValueKey('theme-light')));
     expect(

@@ -88,7 +88,7 @@ String? cidnError(String? value) {
     return 'Enter a 10-digit CIDN.';
   }
   if (value.split('').toSet().length == 1) {
-    return 'This CIDN is reserved because all ten digits are the same.';
+    return 'This CIDN is reserved.';
   }
   return null;
 }

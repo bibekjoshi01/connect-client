@@ -33,8 +33,14 @@ Appearance (Light, Dark or Use Device Setting) is a device-wide preference in
 Android private app preferences. It loads before Flutter's first frame and survives
 app/process restarts and sign-out. Theme writes are serialized; credentials and
 account data do not enter this preference store.
-Keypad opens by default and retains its input across tab changes;
-long-press its number to paste a CIDN. The numeric keypad fits the viewport without
+The Settings footer reads the installed Android package version and build number
+through `connect/app_info`; it does not use a copied app or native engine version.
+Keypad opens by default and retains its input across tab changes. Paste CIDN
+reads the clipboard only on an explicit tap (long-pressing the number also pastes).
+Choose Contact searches saved Connect contacts by name or CIDN and fills the
+number without starting a call; Call still requires a separate tap. These
+shortcuts replace the unused star/hash positions, with zero in the center.
+The numeric keypad fits the viewport without
 scrolling and places its controls beside the keys in landscape. Recents lists calls
 made and received on this phone
 (`app/lib/recents`: encrypted, origin/account scoped, at most 200, never uploaded).

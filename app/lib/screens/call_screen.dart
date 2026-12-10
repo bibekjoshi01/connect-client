@@ -291,7 +291,7 @@ class CallScreen extends StatelessWidget {
                               child: FilledButton(
                                 key: const ValueKey('close-call'),
                                 onPressed: () => Navigator.of(context).pop(),
-                                child: const Text('Done'),
+                                child: const Text('Back'),
                               ),
                             ),
                           )

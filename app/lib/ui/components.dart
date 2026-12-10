@@ -238,7 +238,7 @@ Future<bool> confirmAction(
     ) ??
     false;
 
-/// Figma "Search Bar": 56px pill on surface-2 with the account avatar.
+/// Search pill with a distinct surface and the account avatar.
 class AppSearchBar extends StatelessWidget {
   const AppSearchBar({
     super.key,
@@ -261,7 +261,9 @@ class AppSearchBar extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final pill = OutlineInputBorder(
       borderRadius: BorderRadius.circular(28),
-      borderSide: BorderSide.none,
+      borderSide: colors.brightness == Brightness.light
+          ? BorderSide(color: colors.outlineVariant)
+          : BorderSide.none,
     );
     return TextField(
       key: fieldKey,
@@ -271,7 +273,9 @@ class AppSearchBar extends StatelessWidget {
       decoration: InputDecoration(
         hintText: hint,
         filled: true,
-        fillColor: colors.surfaceContainerHigh,
+        fillColor: colors.brightness == Brightness.light
+            ? colors.surfaceContainerLow
+            : colors.surfaceContainerHigh,
         contentPadding: const EdgeInsets.symmetric(vertical: 17),
         border: pill,
         enabledBorder: pill,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app/app_version.dart';
 import '../ui/components.dart';
 import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
@@ -34,6 +35,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  late final _version = AppVersion.read();
+
   String get _appearance => switch (widget.themeMode) {
     ThemeMode.system => 'System',
     ThemeMode.light => 'Light',
@@ -326,11 +329,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        Text(
-          'Connect 0.1.0',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.onSurfaceVariant,
+        FutureBuilder<String?>(
+          future: _version,
+          builder: (context, snapshot) => Text(
+            snapshot.data == null ? 'Connect' : 'Connect ${snapshot.data}',
+            key: const ValueKey('app-version'),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
           ),
         ),
       ],

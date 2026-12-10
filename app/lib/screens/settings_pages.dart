@@ -344,13 +344,13 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Use these stable device emojis only when someone needs to review your changed device. Compare all 12 through another trusted channel. During a call, use Compare Call Emojis on both phones instead; those emojis are different and change with each secure connection.',
+                  'If a contact sees a warning that your device has changed, compare all 12 emojis with them in person or through another way you already trust, outside the call.',
                 ),
                 const SizedBox(height: 20),
                 VerificationEmojis(code: deviceComparison(value)),
                 const SizedBox(height: 20),
                 const Text(
-                  'Changing phones or reinstalling Connect creates a new device key. Your private key is never shared.',
+                  'These emojis identify your Connect account on this phone. They change if you switch phones or reinstall Connect. To check a call, use Compare Call Emojis on the call screen.',
                 ),
               ],
             ),
@@ -382,21 +382,37 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
       child: PageContent(
         children: [
           const SectionLabel('Your Calls'),
-          SurfaceCard(
+          const SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('End-to-End Encryption'),
-                const SizedBox(height: 12),
-                const SupportingText(
-                  'Only the phones in your call can decrypt its audio. Compare the call emojis on both phones to verify your connection. Connect does not record your calls.',
+                Text('End-to-End Encryption'),
+                SizedBox(height: 12),
+                SupportingText(
+                  'Your calls are end-to-end encrypted. Connect’s servers cannot hear your conversations, and the app does not record them.',
                 ),
-                const SizedBox(height: 12),
-                TextButton.icon(
-                  key: const ValueKey('show-security-fingerprint'),
-                  onPressed: _loading ? null : () => _fingerprint(context),
-                  icon: const Icon(Icons.key_outlined),
-                  label: Text(_loading ? 'Loading…' : 'Your Device Emojis'),
+                SizedBox(height: 16),
+                Text('Check Your Connection'),
+                SizedBox(height: 12),
+                SupportingText(
+                  'During a call, open Compare Call Emojis on both phones. Compare all 12 in person or through another way you already trust, outside the call. Call emojis change with each new connection.',
+                ),
+              ],
+            ),
+          ),
+          const SectionLabel('Your Data'),
+          const SurfaceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Contacts & Call History'),
+                SizedBox(height: 12),
+                SupportingText(
+                  'Your contacts and call history stay securely on this phone. They are not uploaded or synced to other devices.',
+                ),
+                SizedBox(height: 12),
+                SupportingText(
+                  'Connect uses your account and connection details to set up calls.',
                 ),
               ],
             ),
@@ -406,23 +422,36 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Secure Account Access'),
+                Text('Recovery Codes'),
                 SizedBox(height: 12),
                 SupportingText(
-                  'Account requests use verified HTTPS. The session token is stored using Android secure storage and excluded from backups. Passwords and recovery codes are not saved by the app. No audio is recorded.',
+                  'Keep your recovery codes somewhere safe. You’ll need one to recover your account if you forget your CIDN or password.',
                 ),
               ],
             ),
           ),
-          const SectionLabel('Device Access'),
-          const SurfaceCard(
+          const SectionLabel('Your Device'),
+          SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('One Active Session'),
-                SizedBox(height: 12),
-                SupportingText(
-                  'Logging in on another device revokes this session. Sessions expire after seven days and are checked when the app resumes and while it is active. There is no automatic refresh. Two-factor authentication is not enabled yet.',
+                const Text('One Phone at a Time'),
+                const SizedBox(height: 12),
+                const SupportingText(
+                  'Logging in on another phone signs you out here. You’ll be asked to log in again after seven days.',
+                ),
+                const SizedBox(height: 16),
+                const Text('Confirm a Changed Device'),
+                const SizedBox(height: 12),
+                const SupportingText(
+                  'If a contact sees a warning that your device has changed, use your device emojis to help them check it with you.',
+                ),
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  key: const ValueKey('show-security-fingerprint'),
+                  onPressed: _loading ? null : () => _fingerprint(context),
+                  icon: const Icon(Icons.verified_user_outlined),
+                  label: Text(_loading ? 'Loading…' : 'Your Device Emojis'),
                 ),
               ],
             ),

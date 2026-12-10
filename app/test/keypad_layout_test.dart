@@ -49,11 +49,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getCenter(eight), before);
 
-      for (final key in ['dial-star', 'dial-hash']) {
-        await tester.tap(find.byKey(ValueKey(key)));
-        await tester.pump();
-        expect(find.byKey(const ValueKey('call-id-error')), findsOneWidget);
+      expect(find.text('*'), findsNothing);
+      expect(find.text('#'), findsNothing);
+      for (final key in ['paste-cidn', 'choose-contact']) {
+        expect(find.byKey(ValueKey(key)).hitTestable(), findsOneWidget);
       }
+      await tester.tap(find.byKey(const ValueKey('start-call')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('call-id-error')), findsOneWidget);
       for (final digit in '0123456789'.split('')) {
         final key = find.byKey(ValueKey('dial-$digit'));
         expect(key.hitTestable(), findsOneWidget);
