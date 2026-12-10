@@ -86,13 +86,13 @@ class _NewCallScreenState extends State<NewCallScreen> {
     widget.onDial(cidn);
   }
 
-  Widget _chip(BuildContext context) {
+  Widget? _chip(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    if (cidnError(_callId) != null) return const SizedBox.shrink();
+    if (cidnError(_callId) != null) return null;
     final name = widget.contacts?.nameFor(_callId);
     if (name == null && widget.onSaveContact == null) {
-      return const SizedBox.shrink();
+      return null;
     }
     return Material(
       color: colors.surfaceContainerLow,
@@ -147,6 +147,7 @@ class _NewCallScreenState extends State<NewCallScreen> {
   Widget _identity(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final chip = _chip(context);
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: SizedBox(
@@ -185,11 +186,9 @@ class _NewCallScreenState extends State<NewCallScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            SizedBox(height: 44, child: Center(child: _chip(context))),
             if (_error != null)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.only(top: 4),
                 child: Semantics(
                   liveRegion: true,
                   child: Text(
@@ -202,6 +201,8 @@ class _NewCallScreenState extends State<NewCallScreen> {
                   ),
                 ),
               ),
+            if (_error == null && chip != null)
+              Padding(padding: const EdgeInsets.only(top: 4), child: chip),
           ],
         ),
       ),
@@ -211,13 +212,13 @@ class _NewCallScreenState extends State<NewCallScreen> {
   Widget _keys() => FittedBox(
     fit: BoxFit.scaleDown,
     child: SizedBox(
-      width: 302,
+      width: 274,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final row in ['123', '456', '789', '*0#'])
             Padding(
-              padding: EdgeInsets.only(bottom: row == '*0#' ? 0 : 14),
+              padding: EdgeInsets.only(bottom: row == '*0#' ? 0 : 8),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -329,15 +330,26 @@ class _NewCallScreenState extends State<NewCallScreen> {
                   )
                 : Column(
                     children: [
-                      Expanded(flex: 2, child: _identity(context)),
                       Expanded(
-                        flex: 5,
                         child: Align(
                           alignment: Alignment.bottomCenter,
-                          child: _keys(),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: SizedBox(
+                              width: 302,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _identity(context),
+                                  const SizedBox(height: 12),
+                                  _keys(),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
                       _callControls(context, callHeight),
                     ],
                   ),
