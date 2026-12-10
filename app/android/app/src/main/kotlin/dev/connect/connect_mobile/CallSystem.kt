@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.telecom.DisconnectCause
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
@@ -320,7 +321,8 @@ class CallSystem(private val app: ConnectApplication) {
                     app,
                     Intent(app, OngoingCallService::class.java),
                 )
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.w("ConnectCalls", "Call service start failed: ${error.javaClass.simpleName}")
                 action(call.id, "platform_error")
                 return false
             }
@@ -337,6 +339,9 @@ class CallSystem(private val app: ConnectApplication) {
                     manager.getNotificationChannel(incomingChannelId)?.importance !=
                         NotificationManager.IMPORTANCE_NONE
             } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                Log.w("ConnectCalls", "Android rejected the call notification")
                 false
             }
         if (call.state == "ringing" || call.state == "accepted")
@@ -409,7 +414,7 @@ class CallSystem(private val app: ConnectApplication) {
                     return
                 }
         try {
-            val n = notification(call)
+            val n = notification(call, forForegroundService = true)
             if (Build.VERSION.SDK_INT >= 29)
                 service.startForeground(
                     ONGOING_ID,
@@ -487,19 +492,28 @@ class CallSystem(private val app: ConnectApplication) {
 
     internal fun prepareAudio(id: String, done: (Boolean) -> Unit) {
         scope.launch {
+            var stage = "telecom registration"
+            val registration = ready
             try {
-                val c = withTimeout(5000) { ready.await() }
-                check(current?.id == id)
+                val c = withTimeout(5000) { registration.await() }
+                check(current?.id == id && ready === registration)
+                stage = "telecom activation"
                 val result =
                     if (telecomActive) CallControlResult.Success()
                     else if (current!!.incoming) c.answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL)
                     else c.setActive()
                 check(result is CallControlResult.Success)
+                check(current?.id == id && ready === registration)
+                stage = "microphone service"
+                OngoingCallService.promoteMicrophone(
+                    id,
+                    notification(current!!, forForegroundService = true),
+                )
                 telecomActive = true
                 active = true
                 stopRingback()
                 syncProximity()
-                OngoingCallService.promoteMicrophone(app, notification(current!!))
+                stage = "wake lock"
                 val power = app.getSystemService(PowerManager::class.java)
                 if (wake == null)
                     wake =
@@ -508,7 +522,8 @@ class CallSystem(private val app: ConnectApplication) {
                             acquire(4 * 60 * 60 * 1000L)
                         }
                 done(true)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.w("ConnectCalls", "Audio preparation failed at $stage: ${error.javaClass.simpleName}")
                 done(false)
             }
         }
@@ -636,6 +651,7 @@ class CallSystem(private val app: ConnectApplication) {
                 )
         )
             return
+        Log.i("ConnectCalls", "Push: $outcome")
         synchronized(pushDiagnostics) {
             val count = pushDiagnostics.getInt(outcome, 0)
             pushDiagnostics
@@ -684,11 +700,21 @@ class CallSystem(private val app: ConnectApplication) {
             "notified"
         } catch (_: SecurityException) {
             "notifications_disabled"
+        } catch (_: IllegalArgumentException) {
+            Log.w("ConnectCalls", "Android rejected the incoming notification")
+            "presentation_failed"
         }
     }
 
-    internal fun notification(call: SystemCall): Notification {
+    internal fun notification(
+        call: SystemCall,
+        forForegroundService: Boolean = false,
+    ): Notification {
         val incoming = call.incoming && call.state == "ringing"
+        val fullScreen = incoming && (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())
+        // Android requires CallStyle to have a full-screen intent or belong
+        // to a foreground service. A cold push must also ring without either.
+        val callStyle = fullScreen || forForegroundService
         val person =
             Person.Builder()
                 .setName(call.name.ifEmpty { displayCidn(call.cidn) })
@@ -724,23 +750,31 @@ class CallSystem(private val app: ConnectApplication) {
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(if (incoming) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(true)
         if (call.audioActive && call.connectedAt > 0)
             builder.setWhen(call.connectedAt).setUsesChronometer(true)
         if (incoming) {
-            builder
-                .setStyle(
+            if (callStyle) {
+                builder.setStyle(
                     NotificationCompat.CallStyle.forIncomingCall(
                         person,
                         pending("end"),
                         pending("answer"),
                     )
                 )
-                .setTimeoutAfter((call.deadline - System.currentTimeMillis()).coerceIn(1, 30000))
-            if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())
-                builder.setFullScreenIntent(open, true)
-        } else builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, pending("end")))
+            } else {
+                builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", pending("end"))
+                builder.addAction(android.R.drawable.sym_action_call, "Answer", pending("answer"))
+            }
+            builder.setTimeoutAfter((call.deadline - System.currentTimeMillis()).coerceIn(1, 30000))
+            if (fullScreen) builder.setFullScreenIntent(open, true)
+        } else if (callStyle) {
+            builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, pending("end")))
+        } else {
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "End", pending("end"))
+        }
         return builder.build().apply { if (incoming) flags = flags or Notification.FLAG_INSISTENT }
     }
 

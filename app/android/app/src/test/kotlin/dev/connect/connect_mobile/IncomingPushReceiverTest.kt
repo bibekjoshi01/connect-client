@@ -63,6 +63,25 @@ class IncomingPushReceiverTest {
     }
 
     @Test
+    @Config(sdk = [34])
+    fun coldReceiverOffersAnswerAndDeclineWithoutFullScreenPermission() {
+        assertFalse(notifications.canUseFullScreenIntent())
+        receiver.onMessageReceived(message())
+        val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)
+        assertNotNull(notification)
+        assertNull(notification.fullScreenIntent)
+        assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
+        assertEquals(listOf("Decline", "Answer"), notification.actions.map { it.title.toString() })
+        assertEquals(IncomingCallChannel.ID, notification.channelId)
+        assertEquals(1, app.getSharedPreferences("push_diagnostics", 0).getInt("notified", 0))
+
+        val answer = notification.actions.last().actionIntent
+        assertTrue(app.calls.intent(shadowOf(answer).savedIntent))
+        assertEquals("answer", app.calls.takeAction()?.get("action"))
+        assertNull(app.audio)
+    }
+
+    @Test
     fun notificationOpenCannotOverwriteAnExplicitAnswer() {
         receiver.onMessageReceived(message())
         val notification = shadowOf(notifications).getNotification(CallSystem.INCOMING_ID)

@@ -36,6 +36,9 @@ class CallPlatform extends ChangeNotifier {
   int _retryCount = 0;
   bool _syncing = false;
   void _registrationState(PushRegistrationState state, [String? error]) {
+    if (registrationState != state) {
+      debugPrint('ConnectCalls push registration: ${state.name}');
+    }
     registrationState = state;
     registrationError = error;
     if (!_disposed) notifyListeners();
@@ -139,7 +142,7 @@ class CallPlatform extends ChangeNotifier {
         _calls!.end();
       case 'platform_error':
         _calls!.abortAudio(
-          'Android could not start the call. Check call permissions and try again.',
+          'Android could not start the call. Please try again.',
         );
     }
   }

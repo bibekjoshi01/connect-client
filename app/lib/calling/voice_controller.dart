@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../auth/auth_models.dart';
 import 'audio_device.dart';
@@ -208,7 +209,7 @@ class VoiceController extends ChangeNotifier {
   bool _current(int epoch) =>
       !_disposed && !_closing && _epoch == epoch && _id != null;
   Future<void> _start(String id, String token, int epoch) async {
-    var captureReady = false;
+    var openingMedia = false;
     try {
       final account = session()!;
       final call = calls.call!;
@@ -229,7 +230,11 @@ class VoiceController extends ChangeNotifier {
         (event) {
           if (!_current(epoch) || event.callId != id) return;
           if (event.error != null) {
-            _fail(event.error == 'security' ? 'security' : 'interrupted');
+            _fail(switch (event.error) {
+              'security' => 'security',
+              'audio_start' => 'audio',
+              _ => 'interrupted',
+            });
             return;
           }
           if (event.security != null) {
@@ -277,7 +282,6 @@ class VoiceController extends ChangeNotifier {
         await _quiet(() => audio.stop(id));
         return;
       }
-      captureReady = true;
       if (_resuming) {
         _localMuted = _resumeMute;
         if (_resumeMute) await audio.mute(id, true);
@@ -287,6 +291,7 @@ class VoiceController extends ChangeNotifier {
         await _quiet(() => audio.stop(id));
         return;
       }
+      openingMedia = true;
       final connection = await connect(token, id);
       if (!_current(epoch)) {
         await _quiet(connection.close);
@@ -305,8 +310,14 @@ class VoiceController extends ChangeNotifier {
             }
             _ready = true;
             unawaited(
-              audio.transportReady(id).catchError((Object _) {
-                if (_current(epoch)) _fail('security');
+              audio.transportReady(id).catchError((Object error) {
+                if (_current(epoch)) {
+                  _fail(
+                    error is PlatformException && error.code == 'audio_start'
+                        ? 'audio'
+                        : 'security',
+                  );
+                }
               }),
             );
             _lastPacket = DateTime.now();
@@ -340,13 +351,19 @@ class VoiceController extends ChangeNotifier {
           if (_current(epoch)) _mediaLost();
         },
       );
-    } catch (_) {
+    } catch (error) {
       if (_current(epoch)) {
-        if (_resuming && captureReady) {
+        if (_resuming && openingMedia) {
           _stop();
           _retryMedia();
         } else {
-          _fail('audio');
+          _fail(
+            openingMedia
+                ? 'media_open'
+                : error is PlatformException && error.code == 'permission'
+                ? 'permission'
+                : 'audio',
+          );
         }
       }
     }
@@ -381,8 +398,14 @@ class VoiceController extends ChangeNotifier {
           _refresh();
         }
       }
-    } catch (_) {
-      if (_current(epoch)) _fail('audio');
+    } catch (error) {
+      if (_current(epoch)) {
+        _fail(
+          error is PlatformException && error.code == 'security'
+              ? 'security'
+              : 'audio',
+        );
+      }
     } finally {
       if (epoch == _epoch) _playing = false;
     }
@@ -631,16 +654,19 @@ class VoiceController extends ChangeNotifier {
   }
 
   void _fail(String code) {
+    debugPrint('ConnectCalls voice failed: $code');
     _clearResume();
     _stop();
     message = switch (code) {
       'permission' => 'Microphone permission is required for voice calls.',
       'interrupted' => 'Audio was interrupted. Please call again.',
       'network' => 'The voice connection was lost. Please call again.',
+      'media_open' =>
+        'Could not connect to the voice service. Please try again.',
+      'setup' => 'The call took too long to connect. Please try again.',
       'key_changed' => 'This person’s security key changed. Review their device emojis before calling again.',
       'security' => 'The secure connection could not be verified. No unencrypted fallback was used.',
-      _ =>
-        'Voice audio could not start. Check microphone access and try again.',
+      _ => 'Could not start call audio on this phone. Please try again.',
     };
     status = VoiceStatus.failed;
     calls.abortAudio(message!);

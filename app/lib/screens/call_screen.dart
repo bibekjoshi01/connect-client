@@ -36,6 +36,10 @@ class CallScreen extends StatelessWidget {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 24,
+          ),
           title: Text(
             identity.changed ? 'Device Key Changed' : 'Compare Call Emojis',
           ),

@@ -13,6 +13,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.ArrayDeque
@@ -270,7 +271,8 @@ class VoiceAudioHost(
                                 emit(id, "mute", system.isMuted(id))
                                 result.success(system.isSpeaker(id))
                             }
-                        } catch (_: Exception) {
+                        } catch (error: Exception) {
+                            Log.w("ConnectCalls", "Audio initialization failed: ${error.javaClass.simpleName}")
                             created?.stopNow()
                             created?.release()
                             if (session === created) session = null
@@ -298,13 +300,16 @@ class VoiceAudioHost(
                         val accepted = if (call.method == "mediaReady") { current.beginSecure(); false } else current.receive(packet!!)
                         main.post { result.success(epoch.get() == generation && accepted) }
                     } catch (error: Exception) {
-                        val changed = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<PeerKeyChanged>().firstOrNull()
+                        val causes = generateSequence<Throwable>(error) { it.cause }
+                        val changed = causes.filterIsInstance<PeerKeyChanged>().firstOrNull()
+                        val failure = if (causes.any { it is AudioStartFailure }) "audio_start" else "security"
+                        Log.w("ConnectCalls", "Media initialization failed: $failure")
                         main.post {
                             if (epoch.get() == generation) {
                                 if (changed != null) emit(id, "keyChanged", mapOf("peer" to changed.fingerprint, "local" to current.fingerprint))
-                                stopCurrent("security")
+                                stopCurrent(failure)
                             }
-                            result.error("security", "Unable to authenticate call", null)
+                            result.error(failure, "Unable to start call audio", null)
                         }
                     }
                 }
@@ -387,6 +392,8 @@ private interface AudioCapture {
 
     fun release()
 }
+
+private class AudioStartFailure(cause: Exception) : Exception(cause)
 
 private interface AudioPlayback {
     fun write(frame: ShortArray): Boolean
@@ -575,9 +582,13 @@ private class VoiceSession(
 
     private fun startAudio() {
         check(running && !audioStarted)
+        try {
+            playback!!.start()
+            capture!!.start()
+        } catch (error: Exception) {
+            throw AudioStartFailure(error)
+        }
         audioStarted = true
-        playback!!.start()
-        capture!!.start()
         recording =
             Thread(
                     {

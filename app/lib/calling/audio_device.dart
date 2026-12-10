@@ -121,7 +121,11 @@ class NativeAudioDevice implements AudioDevice {
         _events.add(
           AudioEvent(
             id,
-            error: args['value'] == 'security' ? 'security' : 'interrupted',
+            error: switch (args['value']) {
+              'security' => 'security',
+              'audio_start' => 'audio_start',
+              _ => 'interrupted',
+            },
           ),
         );
       }

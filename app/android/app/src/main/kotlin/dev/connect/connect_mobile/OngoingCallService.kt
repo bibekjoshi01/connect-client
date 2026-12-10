@@ -2,7 +2,6 @@ package dev.connect.connect_mobile
 
 import android.app.Notification
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -38,8 +37,9 @@ class OngoingCallService : Service() {
             if (service.owner == id) service.stopSelfResult(service.latestStartId)
         }
 
-        fun promoteMicrophone(context: Context, notification: Notification) {
+        fun promoteMicrophone(id: String, notification: Notification) {
             val service = instance ?: throw IllegalStateException("Call service unavailable")
+            check(service.owner == id) { "Call service owner changed" }
             if (Build.VERSION.SDK_INT >= 30)
                 service.startForeground(
                     CallSystem.ONGOING_ID,

@@ -364,6 +364,22 @@ void main() {
     expect(f.calls.call!.ended, isTrue);
     expect(f.audio.current, isNull);
   });
+  test('a rejected media connection reports the voice service after permission and audio setup succeed', () async {
+    final f = VoiceFixture(
+      connect: () async => throw const SignalingFailure('unavailable'),
+    );
+    await f.ready();
+    await f.accepted();
+
+    expect(f.audio.starts, 1);
+    expect(f.audio.current, isNull);
+    expect(f.voice.status, VoiceStatus.failed);
+    expect(f.calls.call!.ended, isTrue);
+    expect(
+      f.calls.message,
+      'Could not connect to the voice service. Please try again.',
+    );
+  });
   test('pending native start and late media attachment lose authority after hangup', () async {
     final f = VoiceFixture();
     await f.ready();

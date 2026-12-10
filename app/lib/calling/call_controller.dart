@@ -124,6 +124,13 @@ class CallController extends ChangeNotifier {
       );
     } catch (error) {
       if (_disposed || epoch != _epoch) return;
+      debugPrint(
+        'ConnectCalls signaling open failed: ${switch (error) {
+          SignalingFailure(code: 'unauthorized') => 'unauthorized',
+          SignalingFailure(code: 'timeout') => 'timeout',
+          _ => 'unavailable',
+        }}',
+      );
       if (error is SignalingFailure && error.code == 'unauthorized') {
         _lost('unavailable');
       } else {
@@ -140,6 +147,7 @@ class CallController extends ChangeNotifier {
       }
       _deadline?.cancel();
       _status = SignalingStatus.ready;
+      debugPrint('ConnectCalls signaling ready');
       if (_restoring) {
         _deadline = Timer(
           const Duration(seconds: 2),
@@ -231,6 +239,11 @@ class CallController extends ChangeNotifier {
       }
     }
     if (previous?.id != value.id) _ending = false;
+    if (previous?.phase != value.phase) {
+      debugPrint(
+        'ConnectCalls call phase: ${value.phase.name}, incoming=${value.incoming}, reason=${value.reason ?? 'none'}',
+      );
+    }
     _call = value;
     _callSnapshotEpoch = _epoch;
     if (_restoring) _cancelResume();
@@ -388,6 +401,9 @@ class CallController extends ChangeNotifier {
   }
 
   void _transportLost(String reason) {
+    debugPrint(
+      'ConnectCalls signaling lost: $reason, phase=${_call?.phase.name ?? 'idle'}',
+    );
     final resumable =
         !_disposed &&
         _foreground &&
