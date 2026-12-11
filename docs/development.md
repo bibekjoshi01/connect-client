@@ -258,7 +258,7 @@ leave the corresponding value unavailable. The optional report in Privacy &
 Device sends only coarse measurements and connection categories over HTTPS
 with no account credential. It defaults to off.
 
-Android builds require Go 1.26.11 for the Pion transport library. Third-party
+Android builds require Go 1.26.12 for the Pion transport library. Third-party
 notices are packaged in the app. Run `go -C native/udp test -race ./...` for
 host ICE/DTLS-SRTP and RTT tests, and `make privacy-device-test` for Android.
 Opus 1.6.1 is fetched with the upstream SHA-256 pin; its BSD license is bundled in

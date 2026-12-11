@@ -176,11 +176,10 @@ until you open the app again; it is not a supported background-call test.
 
 ## Private calling v2
 
-Version 0.2 uses endpoint TLS through an opaque relay and 48 kHz mono Opus.
-Media decryption keys stay on the phones. Compare security fingerprints through
-another trusted channel to verify peer identity; first contact otherwise uses
-trust on first use. A known key change stops the call. Your local fingerprint is
-available in Settings → Privacy & Device, including after reinstall/device changes.
+Calls use 48 kHz mono Opus. The phones establish a fresh encrypted connection
+for each call. They use DTLS-SRTP over UDP when available and endpoint TLS over
+the opaque WebSocket relay otherwise. When the app shows four call emojis,
+compare them with the other caller over a trusted channel to verify the call.
 
 This upgrade requires the coordinated Connect server media-v2 implementation and
 migration 3, then both phones. Old media is rejected rather than downgraded.

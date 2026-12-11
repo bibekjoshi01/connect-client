@@ -2,7 +2,7 @@ module connect.local/udp
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/pion/dtls/v3 v3.1.16
