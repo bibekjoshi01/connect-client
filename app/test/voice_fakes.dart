@@ -29,7 +29,6 @@ class FakeAudioDevice implements AudioDevice {
   final source = StreamController<AudioEvent>.broadcast(sync: true);
   bool allowed = true, muted = false, speakerOn = false;
   bool autoSecurity = true;
-  int verifications = 0;
   CallAudioContext? lastContext;
   String? current;
   int starts = 0;
@@ -81,26 +80,8 @@ class FakeAudioDevice implements AudioDevice {
   Future<void> transportReady(String callId, {String? iceConfig}) async {
     if (!autoSecurity) return;
     source.add(
-      AudioEvent(
-        callId,
-        security: AudioSecurity(
-          local: 'a' * 64,
-          peer: 'b' * 64,
-          comparison: '01' * 12,
-        ),
-      ),
+      AudioEvent(callId, security: const AudioSecurity(comparison: '01010101')),
     );
-  }
-
-  @override
-  Future<void> verifyPeer(
-    String callId,
-    CallAudioContext context,
-    String fingerprint, {
-    required bool replace,
-    String? comparison,
-  }) async {
-    verifications++;
   }
 
   @override

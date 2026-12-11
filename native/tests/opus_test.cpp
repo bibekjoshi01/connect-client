@@ -136,6 +136,35 @@ int main() {
   assert(startup_buffer.pull(first_played) == PlayoutResult::packet);
   assert(first_played.sequence == later.sequence);
 
+  // Resume after starvation at the first useful new sequence, with enough
+  // headroom to tolerate a burst instead of concealing the same gap again.
+  for (const std::uint16_t resumed_at : {2, 16}) {
+    OpusJitterBuffer recovering(true);
+    auto frame = [](std::uint16_t sequence) {
+      return OpusFrame{sequence, sequence * std::uint32_t(kOpusSamples), 1};
+    };
+    assert(recovering.push(frame(0)) && recovering.push(frame(1)));
+    assert(recovering.pull(first_played) == PlayoutResult::packet);
+    assert(recovering.pull(first_played) == PlayoutResult::packet);
+    for (int i = 0; i < 3; ++i) assert(recovering.pull(first_played) == PlayoutResult::missing);
+    for (int i = 0; i < 8; ++i) assert(recovering.pull(first_played) == PlayoutResult::waiting);
+    assert(recovering.delay_ms() == 60);
+    assert(recovering.push(frame(resumed_at)));
+    assert(recovering.pull(first_played) == PlayoutResult::waiting);
+    assert(recovering.push(frame(resumed_at + 1)) && recovering.push(frame(resumed_at + 2)));
+    assert(recovering.pull(first_played) == PlayoutResult::packet);
+    assert(first_played.sequence == resumed_at);
+  }
+
+  OpusPipeline jitter_receiver(10, 0, 0, OpusProfile::interactive);
+  assert(jitter_receiver.receive(std::span(burst[0]).first(92), 20000000));
+  assert(jitter_receiver.receive(std::span(burst[2]).first(92), 60000000));
+  assert(jitter_receiver.receive(std::span(burst[1]).first(92), 64000000));
+  assert(jitter_receiver.receive(std::span(burst[3]).first(92), 80000000));
+  assert(jitter_receiver.quality().jitter_ms == 0);
+  assert(jitter_receiver.receive(std::span(burst[4]).first(92), 200000000));
+  assert(jitter_receiver.quality().buffer_ms == 140);
+
   OpusJitterBuffer changing_buffer(true);
   changing_buffer.update_target(45.0);
   assert(changing_buffer.delay_ms() == 120);

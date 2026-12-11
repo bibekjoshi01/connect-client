@@ -3,7 +3,6 @@ package dev.connect.connect_mobile
 import java.io.File
 import java.nio.file.Files
 import java.security.KeyStore
-import java.security.cert.X509Certificate
 import java.util.ArrayDeque
 import javax.net.ssl.KeyManager
 import javax.net.ssl.KeyManagerFactory
@@ -14,7 +13,7 @@ class EndpointTlsTest {
     companion object {
         // Generate short-lived synthetic credentials with the JDK's standard
         // keytool. No private-key fixture or production credential is committed.
-        private fun identity(): Pair<KeyManager, String> {
+        private fun identity(): KeyManager {
             val folder = Files.createTempDirectory("connect-tls-test").toFile()
             try {
                 val file = File(folder, "test.p12")
@@ -29,22 +28,16 @@ class EndpointTlsTest {
                 file.inputStream().use { store.load(it, "fixture-only".toCharArray()) }
                 val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
                 keys.init(store, "fixture-only".toCharArray())
-                return keys.keyManagers[0] to keyFingerprint(store.getCertificate("test") as X509Certificate)
+                return keys.keyManagers[0]
             } finally { folder.deleteRecursively() }
         }
         private val first by lazy { identity() }
         private val second by lazy { identity() }
-    }
-    private class Pins(var expected: String? = null) : PeerTrust {
-        override fun check(fingerprint: String) {
-            if (expected != null && expected != fingerprint) throw PeerKeyChanged(fingerprint)
-        }
-        override fun remember(fingerprint: String) { check(fingerprint); expected = fingerprint }
-        override fun verified(fingerprint: String) = false
+        private val replacement by lazy { identity() }
     }
     private class Link(
         reverseId: String = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        pin: Pins = Pins(),
+        remoteKey: KeyManager = second,
         protocol: String? = null,
         remoteOrigin: String = "https://connect.test",
         adaptiveA: Boolean = false,
@@ -62,21 +55,20 @@ class EndpointTlsTest {
         val captured = mutableListOf<ByteArray>()
         var aReady = false
         var bReady = false
-        private val bPin = Pins()
-        val a = EndpointTls(endpointEngine(first.first, pin, false).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
-            CallBinding("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "0123456789", "9876543210", "https://connect.test"), pin,
-            { aWire.add(it); captured.add(it.clone()) }, { fp, verified, code, profile ->
+        val a = EndpointTls(endpointEngine(first, false).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
+            CallBinding("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "0123456789", "9876543210", "https://connect.test"),
+            { aWire.add(it); captured.add(it.clone()) }, { code, profile ->
                 aProfile = profile
                 assertNull(code) // Host JDK has no Android platform exporter.
-                assertEquals(second.second, fp); assertFalse(verified); aReady = true
+                aReady = true
             }, { true }, supportAdaptiveOpus = adaptiveA || interactive,
             feedback = { missing, jitter, rtt -> reports.add(missing); delayReports.add(jitter to rtt) },
             supportInteractive = interactive)
-        val b = EndpointTls(endpointEngine(second.first, bPin, true).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
-            CallBinding(reverseId, "9876543210", "0123456789", remoteOrigin), bPin,
-            { bWire.add(it); captured.add(it.clone()) }, { fp, _, _, profile ->
+        val b = EndpointTls(endpointEngine(remoteKey, true).apply { if (protocol != null) enabledProtocols = arrayOf(protocol) },
+            CallBinding(reverseId, "9876543210", "0123456789", remoteOrigin),
+            { bWire.add(it); captured.add(it.clone()) }, { _, profile ->
                 bProfile = profile
-                assertEquals(first.second, fp); bReady = true
+                bReady = true
             }, { received.add(it); true }, supportAdaptiveOpus = adaptiveB || interactive,
             supportInteractive = interactive, control = { type, _ -> controls.add(type) })
         fun start() { b.begin(); a.begin(); drain() }
@@ -158,11 +150,21 @@ class EndpointTlsTest {
         }
     }
 
-    @Test fun rememberedPeerKeyCannotBeSilentlyReplaced() {
-        val link = Link(pin = Pins("0".repeat(64)))
-        assertThrows(Exception::class.java) { link.start() }
-        assertFalse(link.aReady)
-        assertTrue(link.received.isEmpty())
+    @Test fun newDeviceKeyCanEstablishASeparateEncryptedCall() {
+        for (key in listOf(second, replacement)) {
+            val link = Link(remoteKey = key)
+            try {
+                link.start()
+                assertTrue(link.aReady && link.bReady)
+                val audio = ByteArray(OPUS_PACKET_BYTES) { 23 }
+                link.a.send(audio)
+                link.drain()
+                assertArrayEquals(audio, link.received.single())
+            } finally {
+                link.a.close()
+                link.b.close()
+            }
+        }
     }
     @Test fun tls12UsesTheSameMutualAuthenticationAndProtectedAudio() {
         val link = Link(protocol = "TLSv1.2")

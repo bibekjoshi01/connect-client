@@ -24,7 +24,7 @@ internal class DatagramVoice(
     private val ice: ByteArray,
     private val onDescription: (ByteArray) -> Unit,
     private val onReady: () -> Unit,
-    private val onPacket: (ByteArray) -> Boolean,
+    private val onPacket: (ByteArray) -> Unit,
     private val onLost: () -> Unit,
 ) {
     private val handle = AtomicLong()
@@ -55,7 +55,10 @@ internal class DatagramVoice(
                 while (!stopped) {
                     val packet = NativeUdp.read(id) ?: break
                     if (stopped) break
-                    if (onPacket(packet)) lastPacket = SystemClock.elapsedRealtime()
+                    // Only authenticated packets reach this reader. A late
+                    // packet can miss playout without the route being down.
+                    lastPacket = SystemClock.elapsedRealtime()
+                    onPacket(packet)
                 }
             } catch (_: Exception) {
                 // A failed UDP attempt never tears down the WebSocket call.

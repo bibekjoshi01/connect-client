@@ -9,7 +9,10 @@
 namespace connect_rtc {
 namespace {
 constexpr std::array kBitrates{16000, 24000, 32000};
-constexpr std::array kInteractiveBitrates{12000, 20000, 32000, 40000};
+// Fill the negotiated payload buckets. Encoding at 12 or 20 kbps used the
+// same wire bandwidth after padding and left fewer bits for speech and FEC.
+constexpr std::array kInteractiveBitrates{16000, 24000, 32000, 40000};
+constexpr unsigned kConcealmentFrames = 3;
 constexpr std::size_t kRtpHeader = 12;
 
 bool valid_payload_size(std::size_t size, OpusProfile profile) noexcept {
@@ -124,6 +127,12 @@ bool OpusJitterBuffer::push(const OpusFrame& frame) noexcept {
       remote_timestamp_ = frame.timestamp;
     }
   }
+  if (adaptive_ && !playing_ && missed_ >= kConcealmentFrames && buffered_ == 0 &&
+      frame.sequence == remote_sequence_) {
+    // A starved playout clock has no useful deadline for this new burst.
+    // Pick up at its first new packet instead of playing the gap twice.
+    next_ = frame.sequence;
+  }
   const auto distance = std::uint16_t(frame.sequence - next_);
   if (distance >= 32768) {
     const bool startup_reorder = adaptive_ && !playing_ && missed_ == 0 &&
@@ -154,6 +163,7 @@ bool OpusJitterBuffer::push(const OpusFrame& frame) noexcept {
 PlayoutResult OpusJitterBuffer::pull(OpusFrame& frame) noexcept {
   if (!initialized_) return PlayoutResult::waiting;
   if (!playing_) {
+    if (buffered_ == 0) return PlayoutResult::waiting;
     if (buffered_ < target_ && ++waited_ < target_) return PlayoutResult::waiting;
     playing_ = true;
   }
@@ -167,6 +177,12 @@ PlayoutResult OpusJitterBuffer::pull(OpusFrame& frame) noexcept {
     return PlayoutResult::packet;
   }
   ++missed_;
+  if (adaptive_ && buffered_ == 0 && missed_ >= kConcealmentFrames) {
+    playing_ = false;
+    waited_ = 0;
+    target_ = std::min(target_ + 1, 8u);
+    low_jitter_frames_ = 0;
+  }
   return PlayoutResult::missing;
 }
 const OpusFrame* OpusJitterBuffer::next_frame() const noexcept {
@@ -221,12 +237,19 @@ bool OpusPipeline::receive(std::span<const std::uint8_t> packet,
   return true;
 }
 void OpusPipeline::observe_arrival(std::uint32_t stamp, std::uint64_t arrival_ns) noexcept {
-  if (last_arrival_ && arrival_ns >= last_arrival_) {
+  if (last_arrival_) {
+    const auto media_samples = static_cast<std::int32_t>(stamp - last_stamp_);
+    // Reordered packets can fill a playout hole without moving the arrival
+    // estimator backwards or making the next in-order packet look delayed.
+    if (media_samples <= 0 || arrival_ns < last_arrival_) return;
     const auto elapsed_ms = static_cast<double>(arrival_ns - last_arrival_) / 1e6;
-    const auto media_ms = static_cast<std::int32_t>(stamp - last_stamp_) / 48.0;
-    const auto difference = std::min(std::abs(elapsed_ms - media_ms), 1000.0);
+    const auto transit_change = elapsed_ms - media_samples / 48.0;
+    const auto difference = std::min(std::abs(transit_change), 1000.0);
     jitter_ms_ += (difference - jitter_ms_) / 16.0;
-    if (profile_ == OpusProfile::interactive) buffer_.update_target(jitter_ms_);
+    // Build headroom on a sudden increase in transit delay. The average is
+    // still used for reporting and the target shrinks only on sustained calm.
+    if (profile_ == OpusProfile::interactive)
+      buffer_.update_target(std::max(jitter_ms_, transit_change / 2.0));
   }
   last_arrival_ = arrival_ns;
   last_stamp_ = stamp;
@@ -247,7 +270,7 @@ bool OpusPipeline::playout(OpusPcm& pcm) noexcept {
     losses_ = 0;
     return true;
   }
-  if (++losses_ <= 3 && codec_.conceal(pcm)) return false;
+  if (++losses_ <= kConcealmentFrames && codec_.conceal(pcm)) return false;
   pcm.fill(0);
   return false;
 }

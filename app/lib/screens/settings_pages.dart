@@ -7,9 +7,6 @@ import 'package:flutter/services.dart';
 import '../ui/components.dart';
 import '../ui/cidn_format.dart';
 import '../calling/call_platform.dart';
-import '../auth/auth_controller.dart';
-import '../calling/verification_emojis.dart';
-import '../ui/verification_emojis.dart';
 
 class MyCallIdScreen extends StatelessWidget {
   const MyCallIdScreen({super.key, required this.username, required this.cidn});
@@ -359,7 +356,7 @@ class HelpScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const SupportingText(
-            'Your calls are end-to-end encrypted. Compare the emojis on both call screens to verify your connection.',
+            'Your calls are end-to-end encrypted. You can compare the four emojis on both call screens.',
             center: true,
           ),
         ],
@@ -368,79 +365,8 @@ class HelpScreen extends StatelessWidget {
   );
 }
 
-class PrivacyScreen extends StatefulWidget {
-  const PrivacyScreen({super.key, required this.auth});
-  final AuthController auth;
-  @override
-  State<PrivacyScreen> createState() => _PrivacyScreenState();
-}
-
-class _PrivacyScreenState extends State<PrivacyScreen> {
-  bool _loading = false;
-  AuthController get auth => widget.auth;
-
-  Future<void> _fingerprint(BuildContext context) async {
-    final profile = auth.session?.profile;
-    if (profile == null || _loading) return;
-    setState(() => _loading = true);
-    try {
-      final value = await const MethodChannel('connect/audio')
-          .invokeMethod<String>('identity', {
-            'origin': auth.api.origin,
-            'account_id': profile.accountId,
-            'local_cidn': profile.cidn,
-          });
-      if (!context.mounted ||
-          auth.session?.profile.accountId != profile.accountId) {
-        return;
-      }
-      if (value == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
-        throw StateError('Identity unavailable');
-      }
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Your Device Emojis'),
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 24,
-            vertical: 24,
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'If a contact sees a warning that your device has changed, compare all 12 emojis with them in person or through another way you already trust, outside the call.',
-                ),
-                const SizedBox(height: 20),
-                VerificationEmojis(code: deviceComparison(value)),
-                const SizedBox(height: 20),
-                const Text(
-                  'These emojis identify your Connect account on this phone. They change if you switch phones or reinstall Connect. To check a call, use Compare Call Emojis on the call screen.',
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-    } catch (_) {
-      if (context.mounted) {
-        showFeedback(
-          context,
-          'Could not load your device emojis. Please try again.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
+class PrivacyScreen extends StatelessWidget {
+  const PrivacyScreen({super.key});
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -462,7 +388,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
                 Text('Check Your Connection'),
                 SizedBox(height: 12),
                 SupportingText(
-                  'During a call, open Compare Call Emojis on both phones. Compare all 12 in person or through another way you already trust, outside the call. Call emojis change with each new connection.',
+                  'Compare the four emojis shown on both screens during a call. If they differ, end the call.',
                 ),
               ],
             ),
@@ -500,27 +426,14 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
             ),
           ),
           const SectionLabel('Your Device'),
-          SurfaceCard(
+          const SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('One Phone at a Time'),
-                const SizedBox(height: 12),
-                const SupportingText(
+                Text('One Phone at a Time'),
+                SizedBox(height: 12),
+                SupportingText(
                   'Logging in on another phone signs you out here. You’ll be asked to log in again after seven days.',
-                ),
-                const SizedBox(height: 16),
-                const Text('Confirm a Changed Device'),
-                const SizedBox(height: 12),
-                const SupportingText(
-                  'If a contact sees a warning that your device has changed, use your device emojis to help them check it with you.',
-                ),
-                const SizedBox(height: 12),
-                TextButton.icon(
-                  key: const ValueKey('show-security-fingerprint'),
-                  onPressed: _loading ? null : () => _fingerprint(context),
-                  icon: const Icon(Icons.verified_user_outlined),
-                  label: Text(_loading ? 'Loading…' : 'Your Device Emojis'),
                 ),
               ],
             ),

@@ -45,7 +45,7 @@ flowchart TB
   Push -. call-scoped HTTPS presentation receipt .-> API
 
   %% Inner endpoint TLS provides E2EE; outer WSS remains transport protection.
-  %% First-use identity is TOFU until fingerprints are independently compared.
+  %% Callers can compare four emojis derived from the live TLS connection.
   %% PCM stays native; contacts and recent-call records stay on this phone.
   %% Incoming push alone does not start Flutter, accept a call or capture audio.
   %% Deployment topology is from source/runbooks, not a live production audit.

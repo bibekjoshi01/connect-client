@@ -5,18 +5,8 @@ import 'package:flutter/services.dart';
 import 'call_quality.dart';
 
 class AudioSecurity {
-  const AudioSecurity({
-    required this.local,
-    required this.peer,
-    this.verified = false,
-    this.changed = false,
-    this.comparison,
-    this.compared = false,
-  });
-  final String local, peer;
-  final bool verified, changed;
+  const AudioSecurity({this.comparison});
   final String? comparison;
-  final bool compared;
 }
 
 class CallAudioContext {
@@ -68,13 +58,6 @@ abstract interface class AudioDevice {
     required CallAudioContext context,
   });
   Future<void> transportReady(String callId, {String? iceConfig});
-  Future<void> verifyPeer(
-    String callId,
-    CallAudioContext context,
-    String fingerprint, {
-    required bool replace,
-    String? comparison,
-  });
   Future<bool> receive(String callId, Uint8List packet);
   Future<bool> mute(String callId, bool value);
   Future<bool> speaker(String callId, bool value);
@@ -94,33 +77,20 @@ class NativeAudioDevice implements AudioDevice {
         if (packet.isNotEmpty && packet.length <= 18432) {
           _events.add(AudioEvent(id, packet: packet));
         }
-      } else if ((call.method == 'security' || call.method == 'keyChanged') &&
-          args['value'] is Map) {
-        final value = args['value'] as Map;
-        final local = value['local'], peer = value['peer'];
-        final comparison = value['comparison'];
-        if (local is String &&
-            peer is String &&
-            RegExp(r'^[0-9a-f]{64}$').hasMatch(local) &&
-            RegExp(r'^[0-9a-f]{64}$').hasMatch(peer) &&
-            (comparison == null ||
-                comparison is String &&
-                    RegExp(r'^[0-9a-f]{24}$').hasMatch(comparison))) {
-          _events.add(
-            AudioEvent(
-              id,
-              security: AudioSecurity(
-                local: local,
-                peer: peer,
-                verified: value['verified'] == true,
-                changed: call.method == 'keyChanged',
-                comparison: call.method == 'keyChanged'
-                    ? null
-                    : comparison as String?,
-              ),
+      } else if (call.method == 'security' && args['value'] is Map) {
+        final comparison = (args['value'] as Map)['comparison'];
+        _events.add(
+          AudioEvent(
+            id,
+            security: AudioSecurity(
+              comparison:
+                  comparison is String &&
+                      RegExp(r'^[0-9a-f]{8}$').hasMatch(comparison)
+                  ? comparison
+                  : null,
             ),
-          );
-        }
+          ),
+        );
       } else if (call.method == 'udpAudio') {
         _events.add(AudioEvent(id, mediaReceived: true));
       } else if (call.method == 'quality') {
@@ -135,6 +105,7 @@ class NativeAudioDevice implements AudioDevice {
             error: switch (args['value']) {
               'security' => 'security',
               'audio_start' => 'audio_start',
+              'relay' => 'relay',
               _ => 'interrupted',
             },
           ),
@@ -171,24 +142,6 @@ class NativeAudioDevice implements AudioDevice {
       'call_id': callId,
       'ice': ?iceConfig,
     });
-  }
-
-  @override
-  Future<void> verifyPeer(
-    String callId,
-    CallAudioContext context,
-    String fingerprint, {
-    required bool replace,
-    String? comparison,
-  }) async {
-    final saved = await _channel.invokeMethod<bool>('verifyPeer', {
-      'call_id': callId,
-      ...context.toJson(),
-      'fingerprint': fingerprint,
-      'replace': replace,
-      'comparison': comparison,
-    });
-    if (saved != true) throw StateError('Verification was not saved');
   }
 
   @override

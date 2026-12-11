@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../calling/call_controller.dart';
 import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
-import '../calling/verification_emojis.dart';
 import '../contacts/contacts.dart';
 import '../ui/app_theme.dart';
 import '../ui/cidn_format.dart';
@@ -22,103 +21,6 @@ class CallScreen extends StatelessWidget {
   final CallController calls;
   final VoiceController voice;
   final ContactsController? contacts;
-
-  Future<void> _securityDetails(BuildContext context) async {
-    final identity = voice.security;
-    if (identity == null) return;
-    var compared = false;
-    final code = identity.changed
-        ? deviceComparison(identity.peer)
-        : identity.comparison;
-    final canCompare =
-        identity.changed || code != null && voice.status == VoiceStatus.active;
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 24,
-            vertical: 24,
-          ),
-          title: Text(
-            identity.changed ? 'Device Key Changed' : 'Compare Call Emojis',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  identity.changed
-                      ? 'The call was stopped because this device changed. Through another trusted channel, compare all 12 emojis below with their Device Emojis in Settings → Privacy & Device. Only trust the new device if every emoji matches.'
-                      : code == null
-                      ? 'Emoji comparison is unavailable on this connection. It requires Android 12 or later and TLS 1.3. Your audio is still end-to-end encrypted; this call cannot be marked as compared.'
-                      : 'Both phones should show the same 12 emojis. Compare every emoji in numbered order through another trusted channel. Do not rely only on the voice in this call. If any differ, end the call.',
-                ),
-                if (code != null) ...[
-                  const SizedBox(height: 20),
-                  if (identity.changed) const Text('Their New Device Emojis'),
-                  VerificationEmojis(
-                    key: const ValueKey('security-emojis'),
-                    code: code,
-                  ),
-                  const SizedBox(height: 16),
-                  if (!identity.changed)
-                    const Text(
-                      'These emojis change with each secure connection, including reconnection.',
-                    ),
-                ],
-                if (canCompare && !identity.compared)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'I compared all 12 in order through another trusted channel, and they match.',
-                    ),
-                    value: compared,
-                    onChanged: (value) =>
-                        setState(() => compared = value == true),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Close'),
-            ),
-            if (canCompare && !identity.compared)
-              FilledButton(
-                key: const ValueKey('confirm-emoji-match'),
-                onPressed: compared ? () => Navigator.pop(context, true) : null,
-                child: Text(
-                  identity.changed ? 'Trust New Device' : 'Emojis Match',
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (confirm == true) {
-      try {
-        await voice.verifyPeer(identity);
-        if (context.mounted) {
-          showFeedback(
-            context,
-            identity.changed
-                ? 'Device verified. You can call this person again.'
-                : 'Call emojis compared. Device verified.',
-          );
-        }
-      } catch (_) {
-        if (context.mounted) {
-          showFeedback(
-            context,
-            'Could not save verification. Please try again.',
-          );
-        }
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -161,12 +63,15 @@ class CallScreen extends StatelessWidget {
           : savedName != null || call.peerUsername.isNotEmpty
           ? formatCidn(call.peerCidn)
           : null;
+      final comparison = voice.status == VoiceStatus.active && !done
+          ? voice.security?.comparison
+          : null;
       final note =
           voice.message ??
           (done
               ? 'Call finished'
-              : voice.security != null && !voice.security!.changed
-              ? 'End-to-end encrypted${voice.security!.verified ? ' · Verified' : ''}'
+              : voice.security != null
+              ? 'End-to-end encrypted'
               : 'Securing your call…');
       const white70 = Color(0xB3FFFFFF);
       return PopScope(
@@ -187,23 +92,13 @@ class CallScreen extends StatelessWidget {
                     final header = Column(
                       children: [
                         _Pill(text: note),
-                        if (voice.security != null)
-                          TextButton.icon(
-                            key: const ValueKey('verify-encryption'),
-                            onPressed: voice.controlsBusy
-                                ? null
-                                : () => _securityDetails(context),
-                            icon: Icon(
-                              voice.security!.changed
-                                  ? Icons.warning_amber_rounded
-                                  : Icons.lock_outline_rounded,
-                            ),
-                            label: Text(
-                              voice.security!.changed
-                                  ? 'Review Security Change'
-                                  : 'Compare Call Emojis',
-                            ),
+                        if (comparison != null) ...[
+                          const SizedBox(height: 10),
+                          VerificationEmojis(
+                            key: const ValueKey('security-emojis'),
+                            code: comparison,
                           ),
+                        ],
                         const SizedBox(height: 22),
                         if (incoming) ...[
                           Text(

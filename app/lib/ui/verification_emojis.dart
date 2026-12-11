@@ -9,36 +9,20 @@ class VerificationEmojis extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final emojis = verificationEmojis(code);
-    return Table(
-      children: [
-        for (var row = 0; row < 3; row++)
-          TableRow(
-            children: [
-              for (var i = row * 4; i < row * 4 + 4; i++)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                  child: Semantics(
-                    label: '${i + 1}. ${emojis[i].$2}',
-                    excludeSemantics: true,
-                    child: Column(
-                      children: [
-                        Text(
-                          emojis[i].$1,
-                          style: const TextStyle(fontSize: 28),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${i + 1}. ${emojis[i].$2}',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-      ],
+    return Semantics(
+      container: true,
+      label: 'Call emojis: ${emojis.map((emoji) => emoji.$2).join(', ')}',
+      excludeSemantics: true,
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 14,
+        runSpacing: 4,
+        textDirection: TextDirection.ltr,
+        children: [
+          for (final (glyph, _) in emojis)
+            Text(glyph, style: const TextStyle(fontSize: 30)),
+        ],
+      ),
     );
   }
 }

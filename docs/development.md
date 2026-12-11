@@ -220,36 +220,30 @@ Android Keystore owns origin/account-scoped P-256 signing keys. EndpointTls uses
 platform TLS 1.3, or TLS 1.2 with ECDHE-ECDSA/AES-GCM on older Android versions,
 with a fresh SSLContext per media connection. A protected application binding
 checks origin, call UUID, reversed CIDNs and codec before starting capture.
-Remember peer SPKI fingerprints locally only after that binding succeeds. First
-use is TOFU until users independently compare the call emojis. Android 12+ TLS 1.3
-connections expose RFC 9266's `tls-exporter` binding through the public platform
-API. The first 12 bytes are displayed with a fixed 256-symbol alphabet: 12
-numbered emojis (96 comparison bits), with readable labels. This is a display
-encoding of standard channel-binding data, not a new key exchange or media key.
-Both endpoints compute the code locally; it is never sent by signaling, stored,
-or logged. Fresh TLS connections, including reconnects, have fresh codes. Stale
-dialogs cannot verify a replacement connection; native verification checks the
-live call, peer and code again before persisting the verified device pin.
-Older Android/TLS 1.2 connections remain encrypted but cannot be marked compared
-using this feature. No static-ID or random-emoji substitute is used.
-Known key changes stop the call; trusting a replacement is explicit and never
-redials. Privacy & Device shows separate stable device emojis (96 bits of the
-public-key fingerprint) for comparing a blocked replacement through an independent
-trusted channel. They are clearly distinguished from dynamic call emojis. Raw
-fingerprints stay internal. Backup/transfer exclusions also protect local key pins.
-Reinstallation/new phones create new keys; no server key escrow exists.
+Android 12+ TLS 1.3 connections use the first four bytes of the RFC 9266
+`tls-exporter` channel binding for four emojis, with the fixed 256-symbol
+alphabet. The calls screen shows them as soon as audio connects, with names
+available to screen readers. Both endpoints compute them locally. Callers can
+compare them and end the call if they differ. Every new TLS connection derives
+a fresh code, including during recovery. These display bytes are separate
+from the media keys and are never sent by signaling, stored or logged. The
+connection stays encrypted if the exporter is unavailable. Reinstallation or
+switching phones creates a new signing key and needs no device approval. There
+is no server key escrow.
 
 `native/include/connect/rtc/opus_audio.hpp` supplies 48 kHz mono Opus at 960
 samples per 20 ms. Android 10 and newer negotiate the interactive profile through ALPN inside
 endpoint TLS. Audio stays on the WebSocket relay while ICE and DTLS establish
 the UDP path and an authenticated SRTCP probe proves a round trip. The encoder
-starts at 32 kbps and adapts between 12 and 40 kbps using receiver loss and
+starts at 32 kbps and adapts between 16 and 40 kbps using receiver loss and
 measured delay growth on the active path. Jitter holds rate increases and
 adjusts the playout buffer. The delay baseline resets when the path changes.
-The encoder also uses Opus in-band FEC. Opus padding rounds
-payloads to 40, 60, 80 or 100 bytes. The native jitter buffer uses smoothed
-arrival variation to adjust its 40–160 ms target, reorders UDP arrivals, and adds
-or removes up to 1 ms per frame with an overlap crossfade. Older peers use their
+The encoder uses Opus in-band FEC and rates of 16, 24, 32 and 40 kbps to fill
+the existing 40, 60, 80 and 100-byte buckets. The jitter buffer uses smoothed
+in-order arrival variation and delay spikes to adjust its 40–160 ms target.
+It reorders UDP arrivals and adds or removes up to 1 ms per frame with an
+overlap crossfade. If it empties after three consecutive missing frames, it
+pauses playout and refills from the first new packet. Older peers use their
 negotiated adaptive or compatible profile. G.711 is a host-tested reference.
 
 Call quality measurements are kept in memory for optional reporting. RTT is
@@ -267,8 +261,10 @@ host ICE/DTLS-SRTP and RTT tests, and `make privacy-device-test` for Android.
 Opus 1.6.1 is fetched with the upstream SHA-256 pin; its BSD license is bundled in
 `app/assets/licenses`. PCM and plaintext Opus/RTP never cross Flutter. Kotlin owns
 AudioRecord/AudioTrack and endpoint TLS; Dart transports ciphertext plus public
-verification state. Never discard ciphertext from an ordered TLS stream; bounded
-queue overload closes the media path. Native mute changes future capture frames.
+call emojis. The native sender can skip stale RTP frames ahead of encryption to
+preserve room for control messages. TLS bytes are always ordered. If a relay
+queue fills or the bridge stalls, the client closes that stream and uses bounded
+recovery for the same call. Native mute changes future capture frames.
 
 The server keeps no audio, media keys, contacts, local call history or AI data.
 Push hints no longer carry caller names/CIDNs; authenticated signaling supplies
@@ -280,7 +276,7 @@ may reveal endpoint public certificates in its handshake. Do not claim anonymity
 verified human speech or protection against compromised/recording endpoints.
 
 `VoiceController` bounds setup, send/receive queues and incoming-media silence.
-Media EOF stops capture immediately and waits at most 500 ms for an authoritative
+Media transport failure stops capture and waits at most 500 ms for an authoritative
 signaling end snapshot, since the two TCP streams can close in either order. An established call can then use a bounded eight-second recovery window. Fresh
 signaling must confirm the same reserved call, and fresh endpoint TLS plus RTP must be native-accepted
 before Connected returns. Audio resources stop during interruption; local consent,
@@ -389,8 +385,8 @@ References: [FCM callback lifecycle](https://firebase.google.com/docs/cloud-mess
 `make privacy-device-test` runs Android Keystore + mutual TLS + actual JNI/Opus
 round-trip tests in the isolated `.qa` package, without accounts, microphone,
 speakers or normal-app data. Test data uses random scopes and removes only its
-own keys/pins. Host TLS tests reject tampering/replay, changed keys and mismatched
-call bindings. Native tests cover fixed-size mute within each bitrate, timestamp
+own keys. Host TLS tests reject tampering, replay and mismatched call bindings,
+and allow a new device signing key to establish a fresh encrypted connection. Native tests cover fixed-size mute within each bitrate, timestamp
 wrap, loss recovery, adaptive rate changes and full-band audio. Go tests additionally
 run a real mutual TLS connection through both authenticated opaque relay sockets.
 Go/Dart orchestration interop uses synthetic audio adapters and does not replace

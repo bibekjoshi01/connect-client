@@ -7,25 +7,15 @@ final verificationAlphabet = List<(String, String)>.unmodifiable(
   }),
 );
 
-/// Twelve bytes are 96 comparison bits. These are public comparison data, never
-/// an encryption key. Call codes come exclusively from the native TLS exporter.
+/// Four display bytes from the live TLS exporter, independent of media keys.
 List<(String, String)> verificationEmojis(String code) {
-  if (!RegExp(r'^[0-9a-f]{24}$').hasMatch(code)) {
+  if (!RegExp(r'^[0-9a-f]{8}$').hasMatch(code)) {
     throw const FormatException('Invalid verification code');
   }
   return List.unmodifiable([
     for (var i = 0; i < code.length; i += 2)
       verificationAlphabet[int.parse(code.substring(i, i + 2), radix: 16)],
   ]);
-}
-
-/// A separate, stable device code is only for reviewing a blocked key change.
-/// It must not be presented as the dynamic code for an encrypted call.
-String deviceComparison(String fingerprint) {
-  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(fingerprint)) {
-    throw const FormatException('Invalid device identity');
-  }
-  return fingerprint.substring(0, 24);
 }
 
 const _alphabet = '''

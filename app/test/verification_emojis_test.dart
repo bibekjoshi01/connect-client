@@ -14,21 +14,19 @@ void main() {
       verificationAlphabet.map((entry) => entry.$2).toSet(),
       hasLength(256),
     );
-    final values = verificationEmojis('00010203040506070809feff');
-    expect(values, hasLength(12));
+    final values = verificationEmojis('0001feff');
+    expect(values, hasLength(4));
     expect(values.first, ('🐶', 'Dog'));
     expect(values.last, ('🧹', 'Broom'));
-    expect(values[10], ('🧶', 'Yarn'));
-    expect(verificationEmojis('00010203040506070809feff'), values);
-    for (final invalid in ['', 'a' * 23, 'g' * 24, 'A' * 24, 'a' * 64]) {
+    expect(values[2], ('🧶', 'Yarn'));
+    expect(verificationEmojis('0001feff'), values);
+    for (final invalid in ['', 'a' * 7, 'g' * 8, 'A' * 8, 'a' * 24]) {
       expect(() => verificationEmojis(invalid), throwsFormatException);
     }
-    expect(deviceComparison('abcd' * 16), 'abcd' * 6);
-    expect(() => deviceComparison('abcd'), throwsFormatException);
   });
 
   for (final scale in [1.0, 2.0, 3.0]) {
-    testWidgets('emoji labels stay readable on a small screen at ${scale}x', (
+    testWidgets('emoji row fits on a small screen at ${scale}x', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(320, 640);
@@ -43,15 +41,15 @@ void main() {
               body: SingleChildScrollView(
                 child: Padding(
                   padding: EdgeInsets.all(24),
-                  child: VerificationEmojis(code: '00010203040506070809feff'),
+                  child: VerificationEmojis(code: '0001feff'),
                 ),
               ),
             ),
           ),
         ),
       );
-      expect(find.text('1. Dog'), findsOneWidget);
-      expect(find.text('12. Broom'), findsOneWidget);
+      expect(find.text('🐶'), findsOneWidget);
+      expect(find.text('🧹'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

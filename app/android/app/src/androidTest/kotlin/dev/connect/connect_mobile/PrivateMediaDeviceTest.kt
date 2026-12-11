@@ -3,7 +3,6 @@ package dev.connect.connect_mobile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.security.KeyStore
-import java.io.File
 import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.FutureTask
@@ -53,10 +52,9 @@ class PrivateMediaDeviceTest {
         val origin = "https://privacy-device-test.invalid"
         val accountA = UUID.randomUUID().toString()
         val accountB = UUID.randomUUID().toString()
-        val pinsFile = File(context.noBackupFilesDir, "qa-pins-$accountA.json")
-        val pins = PeerPinStore(pinsFile) { false }
-        val identityA = MediaIdentity(context, origin, accountA, "9876543210", pins)
-        val identityB = MediaIdentity(context, origin, accountB, "0123456789", pins)
+        val replacementAccount = UUID.randomUUID().toString()
+        val identityA = MediaIdentity(origin, accountA)
+        val identityB = MediaIdentity(origin, accountB)
         val call = UUID.randomUUID().toString()
         val aWire = ArrayDeque<ByteArray>()
         val bWire = ArrayDeque<ByteArray>()
@@ -69,10 +67,9 @@ class PrivateMediaDeviceTest {
         val expectedProfile = if (supportAdaptiveOpus) OpusProfile.ADAPTIVE else OpusProfile.COMPATIBLE
         var sender = 0L
         var receiver = 0L
-        val a = EndpointTls(endpointEngine(identityA.keys, identityA, false),
-            CallBinding(call, "0123456789", "9876543210", origin), identityA,
-            { aWire.add(it) }, { peer, _, code, profile ->
-                assertEquals(identityB.fingerprint, peer)
+        val a = EndpointTls(endpointEngine(identityA.keys, false),
+            CallBinding(call, "0123456789", "9876543210", origin),
+            { aWire.add(it) }, { code, profile ->
                 assertEquals(expectedProfile, profile)
                 sender = NativeVoice.create(1, 65534, 0xfffff000, profile)
                 assertTrue(sender != 0L)
@@ -82,10 +79,9 @@ class PrivateMediaDeviceTest {
             { NativeVoice.receive(sender, it) }, ::callComparison,
             supportAdaptiveOpus = supportAdaptiveOpus,
             feedback = { missing, jitter, rtt -> check(NativeVoice.applyFeedback(sender, missing, jitter, rtt)) })
-        val b = EndpointTls(endpointEngine(identityB.keys, identityB, true),
-            CallBinding(call, "9876543210", "0123456789", origin), identityB,
-            { bWire.add(it) }, { peer, _, code, profile ->
-                assertEquals(identityA.fingerprint, peer)
+        val b = EndpointTls(endpointEngine(identityB.keys, true),
+            CallBinding(call, "9876543210", "0123456789", origin),
+            { bWire.add(it) }, { code, profile ->
                 assertEquals(expectedProfile, profile)
                 receiver = NativeVoice.create(2, 0, 0, profile)
                 assertTrue(receiver != 0L)
@@ -107,24 +103,26 @@ class PrivateMediaDeviceTest {
             assertTrue(aReady && bReady)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 assertNotNull(aCode)
-                assertEquals(24, aCode!!.length)
+                assertEquals(8, aCode!!.length)
                 assertEquals(aCode, bCode)
                 // Pair a compatible endpoint with an adaptive offer in both
-                // directions. Each fresh connection also has a fresh exporter.
+                // directions, including after a replacement of the callee key.
+                val replacement = MediaIdentity(origin, replacementAccount)
                 for (adaptiveCaller in listOf(false, true)) {
                     val nextA = ArrayDeque<ByteArray>()
                     val nextB = ArrayDeque<ByteArray>()
                     var nextACode: String? = null
                     var nextBCode: String? = null
-                    val aa = EndpointTls(endpointEngine(identityA.keys, identityA, false),
-                        CallBinding(call, "0123456789", "9876543210", origin), identityA,
-                        { nextA.add(it) }, { _, _, code, profile ->
+                    val aa = EndpointTls(endpointEngine(identityA.keys, false),
+                        CallBinding(call, "0123456789", "9876543210", origin),
+                        { nextA.add(it) }, { code, profile ->
                             assertEquals(OpusProfile.COMPATIBLE, profile)
                             nextACode = code
                         }, { true }, ::callComparison, supportAdaptiveOpus = adaptiveCaller)
-                    val bb = EndpointTls(endpointEngine(identityB.keys, identityB, true),
-                        CallBinding(call, "9876543210", "0123456789", origin), identityB,
-                        { nextB.add(it) }, { _, _, code, profile ->
+                    val newPeer = if (adaptiveCaller) replacement else identityB
+                    val bb = EndpointTls(endpointEngine(newPeer.keys, true),
+                        CallBinding(call, "9876543210", "0123456789", origin),
+                        { nextB.add(it) }, { code, profile ->
                             assertEquals(OpusProfile.COMPATIBLE, profile)
                             nextBCode = code
                         }, { true }, ::callComparison, supportAdaptiveOpus = !adaptiveCaller)
@@ -176,20 +174,13 @@ class PrivateMediaDeviceTest {
                 drain()
                 assertTrue(receiverAcceptedAudio)
             }
-            assertFalse(identityA.verified(identityB.fingerprint))
-            identityA.verify(identityB.fingerprint, false)
-            assertTrue(identityA.verified(identityB.fingerprint))
-            assertThrows(PeerKeyChanged::class.java) { identityA.check("0".repeat(64)) }
         } finally {
             a.close(); b.close()
             NativeVoice.close(sender); NativeVoice.close(receiver)
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            for (account in listOf(accountA, accountB)) {
+            for (account in listOf(accountA, accountB, replacementAccount)) {
                 store.deleteEntry("connect-e2ee-${scopeHash("$origin\n$account")}")
             }
-            pinsFile.delete()
-            File(pinsFile.path + ".bak").delete()
-            File(pinsFile.path + ".new").delete()
         }
     }
 }

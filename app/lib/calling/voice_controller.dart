@@ -36,8 +36,6 @@ class VoiceController extends ChangeNotifier {
   CallQuality? _quality;
   String? _qualityCall;
   CallQuality? qualityFor(String? id) => _qualityCall == id ? _quality : null;
-  CallAudioContext? _securityContext;
-  String? _securityCall;
   final Duration setupTimeout, resumeTimeout;
   VoiceStatus status = VoiceStatus.idle;
   String? message;
@@ -140,13 +138,6 @@ class VoiceController extends ChangeNotifier {
     if (_disposed) return;
     final call = calls.call;
     final current = session();
-    if (current == null ||
-        call == null ||
-        (!call.ended && call.id != _securityCall)) {
-      security = null;
-      _securityContext = null;
-      _securityCall = call?.id;
-    }
     if (call == null || call.ended || calls.ending) {
       _consentId = _outgoingConsent = _consentToken = null;
     } else if (call.phase == CallPhase.ringing) {
@@ -189,7 +180,6 @@ class VoiceController extends ChangeNotifier {
     _id = call.id;
     final epoch = _epoch;
     if (_durationCall != call.id) {
-      security = null;
       _durationCall = call.id;
       _duration.reset();
     }
@@ -210,7 +200,7 @@ class VoiceController extends ChangeNotifier {
     try {
       final account = session()!;
       final call = calls.call!;
-      _securityContext = CallAudioContext(
+      final context = CallAudioContext(
         origin: origin,
         accountId: account.profile.accountId,
         localCidn: account.profile.cidn,
@@ -226,6 +216,10 @@ class VoiceController extends ChangeNotifier {
       _audioEvents = audio.events.listen(
         (event) {
           if (!_current(epoch) || event.callId != id) return;
+          if (event.error == 'relay') {
+            _mediaLost('relay_bridge');
+            return;
+          }
           if (event.error != null) {
             _fail(switch (event.error) {
               'security' => 'security',
@@ -236,12 +230,8 @@ class VoiceController extends ChangeNotifier {
           }
           if (event.security != null) {
             security = event.security;
-            if (security!.changed) {
-              _fail('key_changed');
-            } else {
-              _refresh();
-              _emit();
-            }
+            _refresh();
+            _emit();
             return;
           }
           if (event.muted != null) {
@@ -266,8 +256,7 @@ class VoiceController extends ChangeNotifier {
             return;
           }
           if (_out.length >= 16) {
-            debugPrint('ConnectCalls media send queue full');
-            _fail('network');
+            _mediaLost('relay_send_queue');
             return;
           }
           _out.add(packet);
@@ -284,7 +273,7 @@ class VoiceController extends ChangeNotifier {
             ssrc: random.nextInt(0xffffffff) + 1,
             sequence: random.nextInt(65536),
             timestamp: random.nextInt(0x100000000),
-            context: _securityContext!,
+            context: context,
           )
           .timeout(const Duration(seconds: 5));
       if (!_current(epoch)) {
@@ -349,8 +338,7 @@ class VoiceController extends ChangeNotifier {
             return;
           }
           if (_in.length >= 16) {
-            debugPrint('ConnectCalls media receive queue full');
-            _fail('network');
+            _mediaLost('relay_receive_queue');
             return;
           }
           _in.add(event.packet!);
@@ -412,11 +400,16 @@ class VoiceController extends ChangeNotifier {
       }
     } catch (error) {
       if (_current(epoch)) {
-        _fail(
-          error is PlatformException && error.code == 'security'
-              ? 'security'
-              : 'audio',
-        );
+        if (error is TimeoutException ||
+            error is PlatformException && error.code == 'relay') {
+          _mediaLost('relay_receive_timeout');
+        } else {
+          _fail(
+            error is PlatformException && error.code == 'security'
+                ? 'security'
+                : 'audio',
+          );
+        }
       }
     } finally {
       if (epoch == _epoch) _playing = false;
@@ -429,7 +422,6 @@ class VoiceController extends ChangeNotifier {
         _ready &&
         _received &&
         security != null &&
-        !security!.changed &&
         !calls.recovering &&
         calls.call?.phase == CallPhase.connected;
     final next = active
@@ -452,46 +444,6 @@ class VoiceController extends ChangeNotifier {
   void systemSpeaker(bool value) {
     if (!_disposed && speaker != value) {
       speaker = value;
-      _emit();
-    }
-  }
-
-  Future<void> verifyPeer(AudioSecurity expected) async {
-    final identity = security, context = _securityContext, id = calls.call?.id;
-    if (!identical(identity, expected)) {
-      throw StateError('Call identity changed during verification');
-    }
-    if (identity == null || context == null || id == null || controlsBusy) {
-      throw StateError('Peer verification is unavailable');
-    }
-    if (!identity.changed &&
-        (identity.comparison == null || status != VoiceStatus.active)) {
-      throw StateError(
-        'Emoji verification requires the active secure connection',
-      );
-    }
-    controlsBusy = true;
-    _emit();
-    try {
-      await audio.verifyPeer(
-        id,
-        context,
-        identity.peer,
-        replace: identity.changed,
-        comparison: identity.comparison,
-      );
-      if (!_disposed && identical(security, identity)) {
-        security = AudioSecurity(
-          local: identity.local,
-          peer: identity.peer,
-          verified: true,
-          changed: identity.changed,
-          comparison: identity.comparison,
-          compared: !identity.changed,
-        );
-      }
-    } finally {
-      controlsBusy = false;
       _emit();
     }
   }
@@ -566,6 +518,7 @@ class VoiceController extends ChangeNotifier {
     unawaited(_quiet(() => audio.stop(id)));
     _in.clear();
     _out.clear();
+    security = null;
     status = VoiceStatus.waiting;
     _emit();
     _closeWait = Timer(const Duration(milliseconds: 500), () {
@@ -657,7 +610,7 @@ class VoiceController extends ChangeNotifier {
     _out.clear();
     _in.clear();
     _ready = _received = _sending = _playing = false;
-    if (_resuming) security = null;
+    security = null;
     _localMuted = systemMuted = speaker = controlsBusy = false;
     if (status != VoiceStatus.failed) {
       status = _resuming ? VoiceStatus.reconnecting : VoiceStatus.idle;
@@ -676,8 +629,7 @@ class VoiceController extends ChangeNotifier {
       'media_open' =>
         'Could not connect to the voice service. Please try again.',
       'setup' => 'The call took too long to connect. Please try again.',
-      'key_changed' => 'This person’s security key changed. Review their device emojis before calling again.',
-      'security' => 'The secure connection could not be verified. No unencrypted fallback was used.',
+      'security' => 'Could not establish a secure call. Please try again.',
       _ => 'Could not start call audio on this phone. Please try again.',
     };
     status = VoiceStatus.failed;

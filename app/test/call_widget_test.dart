@@ -284,7 +284,7 @@ void main() {
     await tester.pump();
   });
   testWidgets(
-    'call emojis require explicit comparison and reject a stale connection',
+    'connected calls display four live emojis without a confirmation step',
     (tester) async {
       final audio = FakeAudioDevice(), media = FakeMediaConnection();
       final (_, socket, _, _) = await boot(tester, audio: audio, media: media);
@@ -323,43 +323,30 @@ void main() {
       );
       media.source.add(MediaEvent.packet(voicePacket(0)));
       await tester.pumpAndSettle();
-      await tap(tester, 'verify-encryption');
-      expect(find.text('Compare Call Emojis'), findsWidgets);
-      expect(find.text('1. Cat'), findsOneWidget);
-      expect(find.text('12. Cat'), findsOneWidget);
-      expect(find.textContaining('aaaaaaaa'), findsNothing);
+      final emojis = find.byKey(const ValueKey('security-emojis'));
+      expect(emojis, findsOneWidget);
       expect(
-        tester
-            .widget<FilledButton>(
-              find.byKey(const ValueKey('confirm-emoji-match')),
-            )
-            .onPressed,
-        isNull,
+        find.descendant(of: emojis, matching: find.text('🐱')),
+        findsNWidgets(4),
       );
-      await tester.ensureVisible(find.byType(CheckboxListTile));
-      await tester.tap(find.byType(CheckboxListTile));
-      await tester.pumpAndSettle();
-      // A fresh native connection invalidates a dialog opened for the old one.
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(CheckboxListTile), findsNothing);
+
       audio.source.add(
-        AudioEvent(
+        const AudioEvent(
           signalCallId,
-          security: AudioSecurity(
-            local: 'a' * 64,
-            peer: 'b' * 64,
-            comparison: '02' * 12,
-          ),
+          security: AudioSecurity(comparison: '02020202'),
         ),
       );
       await tester.pumpAndSettle();
-      await tap(tester, 'confirm-emoji-match');
-      expect(audio.verifications, 0);
-      await tap(tester, 'verify-encryption');
-      expect(find.text('1. Mouse'), findsOneWidget);
-      await tester.ensureVisible(find.byType(CheckboxListTile));
-      await tester.tap(find.byType(CheckboxListTile));
-      await tester.pumpAndSettle();
-      await tap(tester, 'confirm-emoji-match');
-      expect(audio.verifications, 1);
+      expect(
+        find.descendant(of: emojis, matching: find.text('🐱')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: emojis, matching: find.text('🐭')),
+        findsNWidgets(4),
+      );
       expect(tester.takeException(), isNull);
     },
   );

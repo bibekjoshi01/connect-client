@@ -88,36 +88,6 @@ class VoiceFixture {
 }
 
 void main() {
-  test('only the current active TLS comparison can verify a device', () async {
-    final f = VoiceFixture();
-    await f.ready();
-    await f.connected();
-    final previous = f.voice.security!;
-    f.audio.source.add(
-      AudioEvent(
-        signalCallId,
-        security: AudioSecurity(
-          local: previous.local,
-          peer: previous.peer,
-          comparison: '02' * 12,
-        ),
-      ),
-    );
-    await expectLater(f.voice.verifyPeer(previous), throwsStateError);
-    expect(f.audio.verifications, 0);
-    await f.voice.verifyPeer(f.voice.security!);
-    expect(f.audio.verifications, 1);
-    expect(f.voice.security!.compared, isTrue);
-    expect(f.voice.security!.comparison, '02' * 12);
-    f.audio.source.add(
-      AudioEvent(
-        signalCallId,
-        security: AudioSecurity(local: previous.local, peer: previous.peer),
-      ),
-    );
-    await expectLater(f.voice.verifyPeer(f.voice.security!), throwsStateError);
-    expect(f.audio.verifications, 1);
-  });
   test(
     'server-connected media is not active until endpoint authentication',
     () async {
@@ -129,45 +99,10 @@ void main() {
       expect(f.audio.lastContext!.peerCidn, peerCidn);
       expect(f.audio.lastContext!.localCidn, testSession().profile.cidn);
       f.audio.source.add(
-        AudioEvent(
-          signalCallId,
-          security: AudioSecurity(local: 'a' * 64, peer: 'b' * 64),
-        ),
+        AudioEvent(signalCallId, security: const AudioSecurity()),
       );
       expect(f.voice.status, VoiceStatus.active);
-      expect(f.voice.security!.verified, isFalse);
-    },
-  );
-  test(
-    'changed peer key fails closed and verification cannot use a stale dialog',
-    () async {
-      final f = VoiceFixture();
-      await f.ready();
-      await f.connected();
-      final previous = f.voice.security!;
-      f.audio.source.add(
-        AudioEvent(
-          signalCallId,
-          security: AudioSecurity(
-            local: 'a' * 64,
-            peer: 'c' * 64,
-            changed: true,
-          ),
-        ),
-      );
-      expect(f.voice.status, VoiceStatus.failed);
-      expect(f.audio.current, isNull);
-      expect(f.voice.message, contains('security key changed'));
-      await expectLater(f.voice.verifyPeer(previous), throwsStateError);
-      expect(f.audio.verifications, 0);
-      final changed = f.voice.security!;
-      await f.voice.verifyPeer(changed);
-      expect(f.audio.verifications, 1);
-      expect(f.voice.security!.verified, isTrue);
-      expect(
-        f.audio.starts,
-        1,
-      ); // Trusting a key never redials or restarts capture.
+      expect(f.voice.security!.comparison, isNull);
     },
   );
   test('Android mute never clears the independent in-app mute', () async {
@@ -252,41 +187,61 @@ void main() {
     await f.connected();
     await f.voice.toggleMute();
     await f.voice.toggleSpeaker();
+    expect(f.voice.security?.comparison, '01010101');
+    f.audio.autoSecurity = false;
     f.media.source.addError(const SignalingFailure('network'));
     await tick();
     expect(f.audio.current, isNull);
     await Future<void>.delayed(const Duration(milliseconds: 900));
     expect(f.voice.status, VoiceStatus.reconnecting);
+    expect(f.voice.security, isNull);
     expect(f.audio.starts, 2);
     expect(f.audio.muted, isTrue);
     expect(f.audio.speakerOn, isTrue);
     restored.source.add(const MediaEvent.ready());
+    f.audio.source.add(
+      const AudioEvent(
+        signalCallId,
+        security: AudioSecurity(comparison: '02020202'),
+      ),
+    );
     restored.source.add(MediaEvent.packet(voicePacket(0, ssrc: 42)));
     await tick();
     expect(f.voice.status, VoiceStatus.active);
+    expect(f.voice.security?.comparison, '02020202');
     expect(f.voice.muted, isTrue);
     expect(f.voice.speaker, isTrue);
     expect(f.socket.commands.map((e) => e['type']).toList(), ['accept']);
   });
 
-  test(
-    'encrypted stream queue overload fails instead of discarding ciphertext',
-    () async {
-      final f = VoiceFixture();
-      await f.ready();
-      await f.connected();
-      f.media.sendResult = Completer<void>();
-      for (var i = 0; i < 100; i++) {
-        f.audio.source.add(AudioEvent(signalCallId, packet: voicePacket(i)));
-      }
-      expect(f.voice.status, VoiceStatus.failed);
-      expect(f.audio.current, isNull);
-      expect(f.media.closed, isTrue);
-      f.media.sendResult!.complete();
-      await tick();
-      expect(f.media.sent.length, 1);
-    },
-  );
+  test('encrypted send backlog resumes with fresh media and never replays ciphertext', () async {
+    final restored = FakeMediaConnection();
+    var connections = 0;
+    late final VoiceFixture f;
+    f = VoiceFixture(
+      connect: () async => ++connections == 1 ? f.media : restored,
+    );
+    await f.ready();
+    await f.connected();
+    f.media.sendResult = Completer<void>();
+    for (var i = 0; i < 100; i++) {
+      f.audio.source.add(AudioEvent(signalCallId, packet: voicePacket(i)));
+    }
+    expect(f.calls.call?.phase, CallPhase.connected);
+    expect(f.audio.current, isNull);
+    expect(f.media.closed, isTrue);
+    f.media.sendResult!.complete();
+    await tick();
+    expect(f.media.sent.length, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(f.voice.status, VoiceStatus.reconnecting);
+    restored.source.add(const MediaEvent.ready());
+    restored.source.add(MediaEvent.packet(voicePacket(0)));
+    await tick();
+    expect(f.voice.status, VoiceStatus.active);
+    expect(restored.sent, isEmpty);
+    expect(f.socket.commands.map((event) => event['type']), ['accept']);
+  });
   test(
     'inbound encrypted stream overload stops capture without replay',
     () async {
@@ -298,7 +253,8 @@ void main() {
       for (var i = 0; i < 100 && !f.media.closed; i++) {
         f.media.source.add(MediaEvent.packet(voicePacket(i)));
       }
-      expect(f.voice.status, VoiceStatus.failed);
+      expect(f.calls.call?.phase, CallPhase.connected);
+      expect(f.voice.security, isNull);
       expect(f.audio.current, isNull);
       f.audio.playResult!.complete(true);
       await tick();
