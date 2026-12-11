@@ -34,7 +34,7 @@ def clip(name, duration, notes):
             index = round(start * RATE) + i
             if index < len(samples):
                 samples[index] += value * gain * envelope
-    assert max(abs(value) for value in samples) <= .8, name
+    assert max(abs(value) for value in samples) <= .9, name
     pcm = array('h', (round(max(-1, min(1, value)) * 32767) for value in samples))
     if sys.byteorder != 'little':
         pcm.byteswap()
@@ -55,12 +55,12 @@ def main():
         for start in (0.05, 2.35)
         for offset, length, pitch in ((0, .32, c), (.24, .32, e), (.48, .55, g), (.95, .38, e))
     ])
-    clip('calling', 2.8, [note(.05, .16, c / 2, .42), note(.27, .18, g / 2, .38)])
-    clip('ringback', 6, [(0, 2, (440, 480), .5, False)])
+    clip('calling', 2.8, [note(.05, .16, c / 2, .45), note(.27, .18, g / 2, .41)])
+    clip('ringback', 6, [(0, 2, (440, 480), .9, False)])
     clip('connected', .3, [note(0, .14, c), note(.10, .18, g)])
-    clip('ended', .38, [note(0, .16, e), note(.15, .20, c)])
-    clip('cancelled', .28, [note(0, .12, e, .4), note(.10, .16, c / 2, .4)])
-    clip('no_answer', .95, [note(0, .20, g), note(.28, .20, e), note(.56, .30, c)])
+    clip('ended', .38, [note(0, .16, e, .6), note(.15, .20, c, .6)])
+    clip('cancelled', .28, [note(0, .12, e, .48), note(.10, .16, c / 2, .48)])
+    clip('no_answer', .95, [note(0, .20, g, .6), note(.28, .20, e, .6), note(.56, .30, c, .6)])
     clip('busy', 3, [(start, .5, (480, 620), .45, False) for start in (0, 1, 2)])
     clip('unavailable', 1.05, [note(0, .18, e / 2), note(.25, .18, c / 2), note(.50, .30, c / 2)])
     clip('reconnecting', 2.4, [note(.03, .10, c / 2, .25)])

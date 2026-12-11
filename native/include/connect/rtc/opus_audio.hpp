@@ -14,8 +14,8 @@ inline constexpr std::size_t kOpusPayload = 100;
 inline constexpr std::size_t kOpusPacket = 12 + kOpusPayload;
 inline constexpr unsigned kOpusFeedbackFrames = 50;
 enum class OpusProfile { compatible, adaptive, interactive };
-inline constexpr int kPlayoutAdjustment = 48;
-using OpusPlayout = std::array<std::int16_t, kOpusSamples + kPlayoutAdjustment>;
+inline constexpr int kMaxPlayoutAdjustment = kOpusRate / 100;
+using OpusPlayout = std::array<std::int16_t, kOpusSamples + kMaxPlayoutAdjustment>;
 using OpusPcm = std::array<std::int16_t, kOpusSamples>;
 using OpusPayload = std::array<std::uint8_t, kOpusPayload>;
 using OpusPacket = std::array<std::uint8_t, kOpusPacket>;
@@ -60,7 +60,7 @@ class OpusJitterBuffer {
   PlayoutResult pull(OpusFrame& frame) noexcept;
   const OpusFrame* next_frame() const noexcept;
   void update_target(double jitter_ms) noexcept;
-  int adjustment() const noexcept;
+  int adjustment_direction() const noexcept;
   unsigned delay_ms() const noexcept { return target_ * 20; }
 
  private:
@@ -103,6 +103,7 @@ class OpusPipeline {
   OpusJitterBuffer buffer_;
   OpusFrame outbound_{};
   unsigned losses_{};
+  unsigned frames_until_adjustment_{};
   unsigned observed_frames_{}, missing_frames_{};
   int report_{-1}, peer_report_{-1};
   unsigned rate_frames_{kOpusFeedbackFrames}, clean_reports_{};

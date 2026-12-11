@@ -7,6 +7,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.ToneGenerator
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -25,7 +26,7 @@ internal class AndroidClipOutput(private val context: Context) : ClipOutput {
         val created = try { MediaPlayer() } catch (_: Exception) { finished(); return }
         player = created
         try {
-            created.setAudioAttributes(callAttributes())
+            created.setAudioAttributes(cueAttributes(cue))
             context.resources.openRawResourceFd(cue.resource).use {
                 created.setDataSource(it.fileDescriptor, it.startOffset, it.length)
             }
@@ -62,15 +63,21 @@ internal class AndroidClipOutput(private val context: Context) : ClipOutput {
     }
 }
 
-internal fun callAttributes(): AudioAttributes = AudioAttributes.Builder()
-    .setLegacyStreamType(AudioManager.STREAM_VOICE_CALL)
+internal fun cueAttributes(cue: CallCue): AudioAttributes = AudioAttributes.Builder()
+    .setUsage(if (cue.usesMediaVolume) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+    .apply {
+        if (cue.usesMediaVolume && Build.VERSION.SDK_INT >= 29) {
+            setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+        }
+    }
     .build()
 
-/** Shares call-volume routing with Telecom, without requesting its focus during live audio. */
+/** Uses Telecom's focus when it owns the call and requests transient focus otherwise. */
 internal class CallSounds(
     private val context: Context,
     private val output: ClipOutput = AndroidClipOutput(context),
+    private val onVolumeStreamChanged: () -> Unit = {},
 ) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
@@ -78,6 +85,12 @@ internal class CallSounds(
     private val prefs = context.getSharedPreferences("sound_preferences", Context.MODE_PRIVATE)
     private val state = CallSoundState()
     private var wanted: SoundDecision.Play? = null
+        set(value) {
+            val previous = usesMediaVolume
+            field = value
+            if (previous != usesMediaVolume) onVolumeStreamChanged()
+        }
+    val usesMediaVolume: Boolean get() = wanted?.cue?.usesMediaVolume == true
     private var focus: AudioFocusRequest? = null
     private var focusGeneration = 0
     private var playbackGeneration = 0
@@ -177,7 +190,7 @@ internal class CallSounds(
         if (!externalFocus && focus == null) {
             val generation = ++focusGeneration
             val created = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(callAttributes())
+                .setAudioAttributes(cueAttributes(request.cue))
                 .setOnAudioFocusChangeListener({ change ->
                     if (generation == focusGeneration) focusChanged(change)
                 }, main).build()

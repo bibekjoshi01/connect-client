@@ -14,6 +14,7 @@ class MediaEvent {
 }
 
 abstract interface class MediaConnection {
+  /// Ordered, single-subscription input with backpressure to the transport.
   Stream<MediaEvent> get events;
   Future<void> send(Uint8List packet);
   Future<void> close();

@@ -14,6 +14,36 @@ constexpr std::array kBitrates{16000, 24000, 32000};
 constexpr std::array kInteractiveBitrates{16000, 24000, 32000, 40000};
 constexpr unsigned kConcealmentFrames = 3;
 constexpr std::size_t kRtpHeader = 12;
+constexpr int kBlendSamples = 96;
+constexpr int kSpliceStart =
+    (static_cast<int>(kOpusSamples) - kMaxPlayoutAdjustment - kBlendSamples) / 2;
+constexpr unsigned kAdjustmentInterval = 5;
+
+int matching_splice(const OpusPcm& frame) noexcept {
+  // Match a period of voiced speech so the overlap preserves its waveform.
+  // Apply a small correction in quiet audio and wait when no splice matches.
+  constexpr int step = 4;
+  constexpr int minimum_lag = kOpusRate / 500;
+  constexpr double quiet_energy = 2.0 * (kBlendSamples / step) * 32 * 32;
+  double best_score = .85;
+  int best_lag = 0;
+  for (int lag = minimum_lag; lag <= kMaxPlayoutAdjustment; lag += step) {
+    double overlap = 0, energy = 0;
+    for (int i = kSpliceStart; i < kSpliceStart + kBlendSamples; i += step) {
+      const double a = frame[i], b = frame[i + lag];
+      overlap += a * b;
+      energy += a * a + b * b;
+    }
+    if (energy <= quiet_energy) return lag;
+    const double score = 2 * overlap / energy;
+    if (score > .995) return lag;
+    if (score > best_score) {
+      best_score = score;
+      best_lag = lag;
+    }
+  }
+  return best_lag;
+}
 
 bool valid_payload_size(std::size_t size, OpusProfile profile) noexcept {
   return size == 80 || (profile != OpusProfile::compatible && (size == 40 || size == 60)) ||
@@ -204,10 +234,10 @@ void OpusJitterBuffer::update_target(double jitter_ms) noexcept {
     low_jitter_frames_ = 0;
   }
 }
-int OpusJitterBuffer::adjustment() const noexcept {
+int OpusJitterBuffer::adjustment_direction() const noexcept {
   if (!adaptive_ || !playing_) return 0;
-  if (buffered_ + 1 < target_) return kPlayoutAdjustment;
-  if (buffered_ > target_ + 1) return -kPlayoutAdjustment;
+  if (buffered_ + 1 < target_) return 1;
+  if (buffered_ > target_ + 1) return -1;
   return 0;
 }
 
@@ -277,23 +307,24 @@ bool OpusPipeline::playout(OpusPcm& pcm) noexcept {
 std::size_t OpusPipeline::render(OpusPlayout& output) noexcept {
   OpusPcm frame{};
   const bool decoded = playout(frame);
-  const auto adjustment = decoded ? buffer_.adjustment() : 0;
+  const bool can_adjust = frames_until_adjustment_ == 0;
+  if (!can_adjust) --frames_until_adjustment_;
+  const int direction = decoded && can_adjust ? buffer_.adjustment_direction() : 0;
+  const int adjustment = direction == 0 ? 0 : direction * matching_splice(frame);
   if (adjustment == 0) {
     std::copy(frame.begin(), frame.end(), output.begin());
     return frame.size();
   }
-  // Overlap-add a short splice within the frame. The blended region avoids
-  // an abrupt jump when adding or removing 1 ms of samples.
-  constexpr int splice = 384;
-  constexpr int blend = 96;
+  frames_until_adjustment_ = kAdjustmentInterval - 1;
+  const int splice = kSpliceStart + std::max(0, adjustment);
   std::copy_n(frame.begin(), splice, output.begin());
-  for (int i = 0; i < blend; ++i) {
+  for (int i = 0; i < kBlendSamples; ++i) {
     const auto index = splice + i;
     output[index] = static_cast<std::int16_t>(
-        (frame[index] * (blend - i) + frame[index - adjustment] * i) / blend);
+        (frame[index] * (kBlendSamples - i) + frame[index - adjustment] * i) / kBlendSamples);
   }
-  std::copy(frame.begin() + splice + blend - adjustment, frame.end(),
-            output.begin() + splice + blend);
+  std::copy(frame.begin() + splice + kBlendSamples - adjustment, frame.end(),
+            output.begin() + splice + kBlendSamples);
   return static_cast<std::size_t>(static_cast<int>(frame.size()) + adjustment);
 }
 OpusQuality OpusPipeline::quality() const noexcept {

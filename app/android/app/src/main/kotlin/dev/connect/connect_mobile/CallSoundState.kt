@@ -1,15 +1,20 @@
 package dev.connect.connect_mobile
 
-internal enum class CallCue(val resource: Int, val loop: Boolean = false, val volume: Float = .4f) {
-    CALLING(R.raw.connect_calling, true, .35f),
-    RINGBACK(R.raw.connect_ringback, true, 1f),
+internal enum class CallCue(
+    val resource: Int,
+    val loop: Boolean = false,
+    val usesMediaVolume: Boolean = false,
+    val volume: Float = if (usesMediaVolume) 1f else .4f,
+) {
+    CALLING(R.raw.connect_calling, loop = true, usesMediaVolume = true),
+    RINGBACK(R.raw.connect_ringback, loop = true, usesMediaVolume = true),
     CONNECTED(R.raw.connect_connected, volume = .28f),
-    ENDED(R.raw.connect_ended),
-    CANCELLED(R.raw.connect_cancelled),
-    NO_ANSWER(R.raw.connect_no_answer),
+    ENDED(R.raw.connect_ended, usesMediaVolume = true),
+    CANCELLED(R.raw.connect_cancelled, usesMediaVolume = true),
+    NO_ANSWER(R.raw.connect_no_answer, usesMediaVolume = true),
     BUSY(R.raw.connect_busy),
     UNAVAILABLE(R.raw.connect_unavailable),
-    RECONNECTING(R.raw.connect_reconnecting, true, .3f),
+    RECONNECTING(R.raw.connect_reconnecting, loop = true, volume = .3f),
 }
 
 internal data class SoundCall(

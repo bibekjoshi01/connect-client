@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:connect_mobile/calling/audio_device.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
@@ -242,23 +243,86 @@ void main() {
     expect(restored.sent, isEmpty);
     expect(f.socket.commands.map((event) => event['type']), ['accept']);
   });
+  test('a relay burst waits for native receive and drains in order on the same call', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    await f.connected();
+    final nativeReceive = f.audio.playResult = Completer<bool>();
+    final burst = List.generate(48, (i) => voicePacket(i + 1));
+    f.audio.played.clear();
+    for (final packet in burst) {
+      f.media.source.add(MediaEvent.packet(packet));
+    }
+    expect(f.media.source.isPaused, isTrue);
+    expect(f.audio.played, [burst.first]);
+    expect(f.voice.status, VoiceStatus.active);
+    expect(f.media.closed, isFalse);
+    nativeReceive.complete(true);
+    await tick();
+    expect(f.audio.played, burst);
+    expect(f.media.source.isPaused, isFalse);
+    expect(f.calls.call?.phase, CallPhase.connected);
+    expect(f.voice.status, VoiceStatus.active);
+    expect(f.voice.security?.comparison, '01010101');
+    expect(f.audio.starts, 1);
+    expect(f.media.closed, isFalse);
+  });
   test(
-    'inbound encrypted stream overload stops capture without replay',
+    'WebSocket delivers a relay burst through the paused native receiver',
     () async {
-      final f = VoiceFixture();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final upgraded = Completer<WebSocket>();
+      server.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) => protocols.single,
+        );
+        addTearDown(peer.close);
+        peer.listen((_) {});
+        upgraded.complete(peer);
+      });
+      final transport = MediaTransport(
+        Uri.parse('http://127.0.0.1:${server.port}'),
+      );
+      final f = VoiceFixture(
+        connect: () => transport.connect(testToken, signalCallId),
+      );
+      final nativeReceive = f.audio.playResult = Completer<bool>();
       await f.ready();
-      await f.connected();
-      f.audio.playResult = Completer<bool>();
-      f.audio.played.clear();
-      for (var i = 0; i < 100 && !f.media.closed; i++) {
-        f.media.source.add(MediaEvent.packet(voicePacket(i)));
+      await f.accepted();
+      final peer = await upgraded.future;
+      peer.add('{"type":"ready"}');
+      f.socket.event(
+        SignalEvent(
+          type: 'call',
+          call: callSnapshot(
+            incoming: true,
+            phase: CallPhase.connected,
+            version: 3,
+          ),
+        ),
+      );
+      final burst = List.generate(48, (i) => voicePacket(i + 1));
+      await peer.addStream(Stream.fromIterable(burst));
+
+      Future<void> expectReceived(int count) async {
+        final deadline = Stopwatch()..start();
+        while (f.audio.played.length < count &&
+            deadline.elapsed < const Duration(seconds: 2)) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+        expect(f.audio.played.length, count);
       }
-      expect(f.calls.call?.phase, CallPhase.connected);
-      expect(f.voice.security, isNull);
-      expect(f.audio.current, isNull);
-      f.audio.playResult!.complete(true);
-      await tick();
-      expect(f.audio.played.length, 1);
+
+      await expectReceived(1);
+      expect(f.audio.current, signalCallId);
+      nativeReceive.complete(true);
+      await expectReceived(burst.length);
+      expect(f.audio.played, burst);
+      expect(f.voice.status, VoiceStatus.active);
+      expect(f.audio.starts, 1);
+      expect(peer.readyState, WebSocket.open);
     },
   );
   test(
@@ -284,6 +348,12 @@ void main() {
       final f = VoiceFixture();
       await f.ready();
       await f.connected();
+      final nativeReceive = f.audio.playResult = Completer<bool>();
+      final inFlight = voicePacket(1);
+      f.audio.played.clear();
+      f.media.source.add(MediaEvent.packet(inFlight));
+      f.media.source.add(MediaEvent.packet(voicePacket(2)));
+      expect(f.media.source.isPaused, isTrue);
       f.socket.event(
         SignalEvent(
           type: 'call',
@@ -300,7 +370,11 @@ void main() {
       expect(f.media.closed, isTrue);
       expect(f.voice.status, VoiceStatus.idle);
       expect(f.voice.muted, isFalse);
-      f.audio.source.add(AudioEvent(signalCallId, packet: voicePacket(1)));
+      nativeReceive.complete(true);
+      await tick();
+      expect(f.audio.played, [inFlight]);
+      expect(f.voice.status, VoiceStatus.idle);
+      f.audio.source.add(AudioEvent(signalCallId, packet: voicePacket(3)));
       expect(f.media.sent, isEmpty);
     },
   );

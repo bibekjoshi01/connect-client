@@ -110,13 +110,53 @@ int main() {
   OpusPipeline udp_sender(7, 6000, 0, OpusProfile::interactive);
   OpusPipeline udp_receiver(8, 0, 0, OpusProfile::interactive);
   std::array<OpusPacket, 8> burst{};
-  for (auto& part : burst) assert(udp_sender.capture(pcm, false, part) == 92);
+  for (auto& part : burst) assert(udp_sender.capture(pcm, true, part) == 92);
   for (const auto index : {0, 2, 1, 3, 4, 5, 6, 7}) {
     assert(udp_receiver.receive(std::span(burst[index]).first(92), (index + 1) * 20000000ULL));
   }
   OpusPlayout rendered{};
-  assert(udp_receiver.render(rendered) == kOpusSamples - kPlayoutAdjustment);
+  assert(udp_receiver.render(rendered) == kOpusSamples - kOpusRate / 500);
   assert(udp_receiver.quality().frames == 1);
+
+  // A persistent queue mismatch can occur on either route even if every
+  // packet arrives. Changing the buffer delay must preserve voiced audio.
+  for (const bool growing : {false, true}) {
+    OpusPipeline voiced_sender(11, 0, 0, OpusProfile::interactive);
+    OpusPipeline paced(12, 0, 0, OpusProfile::interactive);
+    OpusPipeline reference(13, 0, 0, OpusProfile::interactive);
+    for (std::size_t i = 0; i < pcm.size(); ++i)
+      pcm[i] = std::int16_t(10000 * std::sin(2 * 3.141592653589793 * double(i) / 192));
+    std::uint64_t arrival = 20000000;
+    auto deliver = [&] {
+      const auto size = voiced_sender.capture(pcm, false, packet);
+      assert(paced.receive(std::span(packet).first(size), arrival));
+      assert(reference.receive(std::span(packet).first(size), arrival));
+      arrival += 20000000;
+    };
+    if (!growing) {
+      for (int i = 0; i < 6; ++i) deliver();
+    }
+    int corrections = 0;
+    for (int tick = 0; tick < 60; ++tick) {
+      if (growing && tick == 18) arrival += 80000000;
+      deliver();
+      const auto size = paced.render(rendered);
+      reference.playout(decoded);
+      if (tick < 20 || size == kOpusSamples) continue;
+      assert(growing ? size > kOpusSamples : size < kOpusSamples);
+      ++corrections;
+      double error = 0, signal = 0;
+      for (std::size_t i = 0; i < size; ++i) {
+        const double clean = decoded[i % decoded.size()];
+        const double difference = rendered[i] - clean;
+        error += difference * difference;
+        signal += clean * clean;
+      }
+      assert(signal > 0 && error < signal * .08);
+    }
+    assert(corrections > 0 && corrections <= 8);
+    assert(paced.quality().missing == 0);
+  }
 
   // The first datagram can arrive out of sequence. Preserve earlier audio
   // within the startup window, including sequence wrap, without replaying it.

@@ -76,7 +76,7 @@ class CallSystem(private val app: ConnectApplication) {
     private var wake: PowerManager.WakeLock? = null
     private var pendingAction: Map<String, String>? = null
     private var telecomActive = false
-    private val sounds = CallSounds(app)
+    private val sounds = CallSounds(app, onVolumeStreamChanged = ::syncVolumeControlStream)
     private val foregroundRinger = ForegroundIncomingRinger(app, incomingChannelId)
     private var ringInApp = false
     private val receipts = CallAlertReceipt(app.getString(R.string.connect_api_origin))
@@ -151,6 +151,15 @@ class CallSystem(private val app: ConnectApplication) {
         sounds.availability(activity != null || current != null, control != null)
     }
 
+    private fun syncVolumeControlStream() {
+        activity?.volumeControlStream = when {
+            ringInApp -> AudioManager.STREAM_RING
+            sounds.usesMediaVolume -> AudioManager.STREAM_MUSIC
+            current != null -> AudioManager.STREAM_VOICE_CALL
+            else -> AudioManager.USE_DEFAULT_STREAM_TYPE
+        }
+    }
+
     fun attach(value: Activity) {
         activity = value
         syncToneAvailability()
@@ -158,8 +167,7 @@ class CallSystem(private val app: ConnectApplication) {
         if (value is MainActivity) {
             value.showCallOverLock(id != null || canOpenCall(value.intent), callScreenReady = screenReady(id))
         }
-        if (id != null) value.volumeControlStream =
-            if (ringInApp) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
+        syncVolumeControlStream()
         channel?.invokeMethod("foreground", true)
     }
 
@@ -201,7 +209,6 @@ class CallSystem(private val app: ConnectApplication) {
                     val key = args?.get("key") as? String
                     if (phase == "idle") {
                         sounds.update(null, activity != null || current != null, control != null)
-                        if (current == null) activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
                         result.success(null)
                     } else if (args != null && key != null &&
                         (validId(key) || Regex("pending-[1-9][0-9]{0,9}").matches(key)) &&
@@ -221,8 +228,6 @@ class CallSystem(private val app: ConnectApplication) {
                             activity != null || current != null,
                             control != null,
                         )
-                        activity?.volumeControlStream =
-                            if (ringInApp) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
                         result.success(null)
                     } else result.error("invalid", "Invalid sound state", null)
                 }
@@ -403,8 +408,7 @@ class CallSystem(private val app: ConnectApplication) {
             connectedAt = if (call.audioActive && connectedAt == 0L) System.currentTimeMillis() else connectedAt,
         )
         current = latest
-        activity?.volumeControlStream =
-            if (ringInApp) AudioManager.STREAM_RING else AudioManager.STREAM_VOICE_CALL
+        syncVolumeControlStream()
         (activity as? MainActivity)?.showCallOverLock(true, callScreenReady = screenReady(call.id))
         if (previous == null) {
             try {
@@ -449,7 +453,7 @@ class CallSystem(private val app: ConnectApplication) {
         if (!ringInApp) return
         ringInApp = false
         foregroundRinger.stop()
-        activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
+        syncVolumeControlStream()
         if (serviceNotificationStarted && call.deadline > System.currentTimeMillis() &&
             updateServiceNotification(call)) {
             reportForegroundAlert(call)
@@ -467,7 +471,7 @@ class CallSystem(private val app: ConnectApplication) {
             ringInApp = false
             return
         }
-        activity?.volumeControlStream = AudioManager.STREAM_RING
+        syncVolumeControlStream()
         foregroundRinger.start(call.deadline)
     }
 
@@ -808,7 +812,7 @@ class CallSystem(private val app: ConnectApplication) {
         foregroundRinger.stop()
         screenCallId = null
         receiptAttempt = null
-        activity?.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
+        syncVolumeControlStream()
         app.audio?.stopForCallEnd(id)
         (activity as? MainActivity)?.showCallOverLock(false)
         active = false

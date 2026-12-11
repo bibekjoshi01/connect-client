@@ -53,16 +53,15 @@ class VoiceController extends ChangeNotifier {
   String? _consentId, _outgoingConsent, _consentToken;
   int _epoch = 0;
   bool _disposed = false, _ready = false, _received = false, _closing = false;
-  bool _sending = false, _playing = false;
+  bool _sending = false;
   Future<bool>? _permission;
   bool get permissionPending => _permission != null;
   MediaConnection? _connection;
-  StreamSubscription<MediaEvent>? _mediaEvents;
+  StreamSubscription<void>? _mediaEvents;
   StreamSubscription<AudioEvent>? _audioEvents;
   Timer? _setup, _watchdog, _closeWait;
   DateTime? _lastPacket;
   final _out = Queue<Uint8List>();
-  final _in = Queue<Uint8List>();
   void _emit() {
     if (!_disposed) notifyListeners();
   }
@@ -298,59 +297,20 @@ class VoiceController extends ChangeNotifier {
       _connection = connection;
       status = _resuming ? VoiceStatus.reconnecting : VoiceStatus.waiting;
       _emit();
-      _mediaEvents = connection.events.listen(
-        (event) {
-          if (!_current(epoch)) return;
-          if (event.packet == null) {
-            if (_ready) {
-              _fail('network');
-              return;
-            }
-            _ready = true;
-            unawaited(
-              audio.transportReady(id, iceConfig: event.iceConfig).catchError((
-                Object error,
-              ) {
-                if (_current(epoch)) {
-                  _fail(
-                    error is PlatformException && error.code == 'audio_start'
-                        ? 'audio'
-                        : 'security',
-                  );
-                }
-              }),
-            );
-            _lastPacket = DateTime.now();
-            _watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
-              if (_current(epoch) &&
-                  DateTime.now().difference(_lastPacket!) >
-                      const Duration(seconds: 5)) {
-                _mediaLost('no_audio');
-              } else if (status == VoiceStatus.active) {
-                _emit();
-              }
-            });
-            _refresh();
-            return;
-          }
-          if (!_ready) {
-            _fail('network');
-            return;
-          }
-          if (_in.length >= 16) {
-            _mediaLost('relay_receive_queue');
-            return;
-          }
-          _in.add(event.packet!);
-          unawaited(_play(epoch));
-        },
-        onError: (Object _) {
-          if (_current(epoch)) _mediaLost('relay_read');
-        },
-        onDone: () {
-          if (_current(epoch)) _mediaLost('relay_closed');
-        },
-      );
+      // asyncMap pauses the single-subscription WebSocket stream while native
+      // processing is outstanding. Encrypted chunks stay ordered and a burst
+      // can drain without filling a separate Dart queue.
+      _mediaEvents = connection.events
+          .asyncMap<void>((event) => _receiveMedia(id, epoch, event))
+          .listen(
+            null,
+            onError: (Object _) {
+              if (_current(epoch)) _mediaLost('relay_read');
+            },
+            onDone: () {
+              if (_current(epoch)) _mediaLost('relay_closed');
+            },
+          );
     } catch (error) {
       if (_current(epoch)) {
         if (_resuming && openingMedia) {
@@ -383,20 +343,52 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> _play(int epoch) async {
-    if (_playing) return;
-    _playing = true;
-    try {
-      while (_current(epoch) && _in.isNotEmpty) {
-        final accepted = await audio
-            .receive(_id!, _in.removeFirst())
-            .timeout(const Duration(seconds: 2));
+  Future<void> _receiveMedia(String id, int epoch, MediaEvent event) async {
+    if (!_current(epoch)) return;
+    final packet = event.packet;
+    if (packet == null) {
+      if (_ready) {
+        _fail('network');
+        return;
+      }
+      _ready = true;
+      _lastPacket = DateTime.now();
+      _watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!_current(epoch)) return;
-        if (accepted) {
-          _lastPacket = DateTime.now();
-          _received = true;
-          _refresh();
+        if (DateTime.now().difference(_lastPacket!) >
+            const Duration(seconds: 5)) {
+          _mediaLost('no_audio');
+        } else if (status == VoiceStatus.active) {
+          _emit();
         }
+      });
+      try {
+        await audio.transportReady(id, iceConfig: event.iceConfig);
+      } catch (error) {
+        if (_current(epoch)) {
+          _fail(
+            error is PlatformException && error.code == 'audio_start'
+                ? 'audio'
+                : 'security',
+          );
+        }
+        return;
+      }
+      if (_current(epoch)) _refresh();
+      return;
+    }
+    if (!_ready) {
+      _fail('network');
+      return;
+    }
+    try {
+      final accepted = await audio
+          .receive(id, packet)
+          .timeout(const Duration(seconds: 2));
+      if (_current(epoch) && accepted) {
+        _lastPacket = DateTime.now();
+        _received = true;
+        _refresh();
       }
     } catch (error) {
       if (_current(epoch)) {
@@ -411,8 +403,6 @@ class VoiceController extends ChangeNotifier {
           );
         }
       }
-    } finally {
-      if (epoch == _epoch) _playing = false;
     }
   }
 
@@ -516,7 +506,6 @@ class VoiceController extends ChangeNotifier {
     _connection = null;
     if (connection != null) unawaited(_quiet(connection.close));
     unawaited(_quiet(() => audio.stop(id)));
-    _in.clear();
     _out.clear();
     security = null;
     status = VoiceStatus.waiting;
@@ -608,8 +597,7 @@ class VoiceController extends ChangeNotifier {
     if (connection != null) unawaited(_quiet(connection.close));
     if (id != null) unawaited(_quiet(() => audio.stop(id)));
     _out.clear();
-    _in.clear();
-    _ready = _received = _sending = _playing = false;
+    _ready = _received = _sending = false;
     security = null;
     _localMuted = systemMuted = speaker = controlsBusy = false;
     if (status != VoiceStatus.failed) {

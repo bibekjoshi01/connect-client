@@ -171,8 +171,9 @@ receipt. The synchronous native callback request uses pinned OkHttp 4.12.1 (the
 maintained security release compatible with compile SDK 36), verified TLS, no
 redirects/retries and a three-second total deadline. It carries no account session
 and cannot answer/start audio. Late rejected hints cancel only unverified alerts.
-Ringback owns transient audio focus and the voice-call volume stream; acceptance,
-hang-up and permanent focus loss release the tone. Transient focus loss pauses it.
+Calling, ringback, cancellation, hang-up and no-answer cues follow Media volume.
+Ringback uses transient audio focus until Telecom owns focus. Acceptance, hang-up
+and permanent focus loss release the tone. Transient focus loss pauses it.
 Local receipt counters and server pipeline counters separate presentation from
 Firebase acceptance; physical background/lock-screen delivery still needs testing.
 
@@ -241,10 +242,12 @@ adjusts the playout buffer. The delay baseline resets when the path changes.
 The encoder uses Opus in-band FEC and rates of 16, 24, 32 and 40 kbps to fill
 the existing 40, 60, 80 and 100-byte buckets. The jitter buffer uses smoothed
 in-order arrival variation and delay spikes to adjust its 40–160 ms target.
-It reorders UDP arrivals and adds or removes up to 1 ms per frame with an
-overlap crossfade. If it empties after three consecutive missing frames, it
-pauses playout and refills from the first new packet. Older peers use their
-negotiated adaptive or compatible profile. G.711 is a host-tested reference.
+It reorders UDP arrivals and adjusts playout on either route using waveform-matched
+crossfades in quiet or periodic audio. Corrections span at most 10 ms and are
+spaced at least five frames apart. If the buffer empties after three consecutive
+missing frames, it pauses playout and refills from the first new packet. Older
+peers use their negotiated adaptive or compatible profile. G.711 is a host-tested
+reference.
 
 Call quality measurements are kept in memory for optional reporting. RTT is
 measured over the media path using SRTCP or an encrypted WebSocket echo. Loss
@@ -262,9 +265,10 @@ Opus 1.6.1 is fetched with the upstream SHA-256 pin; its BSD license is bundled 
 `app/assets/licenses`. PCM and plaintext Opus/RTP never cross Flutter. Kotlin owns
 AudioRecord/AudioTrack and endpoint TLS; Dart transports ciphertext plus public
 call emojis. The native sender can skip stale RTP frames ahead of encryption to
-preserve room for control messages. TLS bytes are always ordered. If a relay
-queue fills or the bridge stalls, the client closes that stream and uses bounded
-recovery for the same call. Native mute changes future capture frames.
+preserve room for control messages. The relay reader pauses WebSocket delivery
+while native code processes a chunk, so short bursts drain in TLS order.
+Sustained read/write stalls still use bounded recovery for the same call.
+Native mute changes future capture frames.
 
 The server keeps no audio, media keys, contacts, local call history or AI data.
 Push hints no longer carry caller names/CIDNs; authenticated signaling supplies
@@ -275,7 +279,7 @@ sees account relationships, connection IPs, timing and traffic volume. TLS 1.2
 may reveal endpoint public certificates in its handshake. Do not claim anonymity,
 verified human speech or protection against compromised/recording endpoints.
 
-`VoiceController` bounds setup, send/receive queues and incoming-media silence.
+`VoiceController` bounds setup, send queues, native receives and incoming-media silence.
 Media transport failure stops capture and waits at most 500 ms for an authoritative
 signaling end snapshot, since the two TCP streams can close in either order. An established call can then use a bounded eight-second recovery window. Fresh
 signaling must confirm the same reserved call, and fresh endpoint TLS plus RTP must be native-accepted

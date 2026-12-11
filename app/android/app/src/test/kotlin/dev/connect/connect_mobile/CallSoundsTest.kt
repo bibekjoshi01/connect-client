@@ -1,6 +1,7 @@
 package dev.connect.connect_mobile
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Looper
@@ -57,6 +58,24 @@ class CallSoundsTest {
         assertNotNull(audio.lastAbandonedAudioFocusRequest)
         audio.lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
         assertEquals(1, output.played.size)
+    }
+
+    @Test fun requestedCuesFollowMediaVolumeAndACompletedCueRestoresTheVolumeControl() {
+        for (cue in listOf(CallCue.CALLING, CallCue.RINGBACK, CallCue.ENDED, CallCue.CANCELLED, CallCue.NO_ANSWER)) {
+            assertEquals(AudioManager.STREAM_MUSIC, cueAttributes(cue).volumeControlStream)
+            assertEquals(AudioAttributes.ALLOW_CAPTURE_BY_NONE, cueAttributes(cue).allowedCapturePolicy)
+            assertEquals(1f, cue.volume, 0f)
+        }
+        assertEquals(AudioManager.STREAM_VOICE_CALL, cueAttributes(CallCue.CONNECTED).volumeControlStream)
+
+        val output = Output()
+        var volumeChanges = 0
+        val sounds = CallSounds(context, output, onVolumeStreamChanged = { volumeChanges++ })
+        sounds.update(SoundCall(id, "ended", reason = "no_answer"), true, false)
+        assertTrue(sounds.usesMediaVolume)
+        output.completion!!.invoke()
+        assertFalse(sounds.usesMediaVolume)
+        assertEquals(2, volumeChanges)
     }
 
     @Test fun transientLossResumesOnlyUnexpiredLoopsAndPermanentLossCannotRestart() {
