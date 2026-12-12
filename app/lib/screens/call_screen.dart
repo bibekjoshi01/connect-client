@@ -26,6 +26,13 @@ class CallScreen extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([calls, voice, ?contacts]),
     builder: (context, _) {
+      final useDarkPalette = Theme.of(context).brightness == Brightness.dark;
+      final callTop = useDarkPalette
+          ? AppTokens.darkSurface
+          : AppTokens.callTop;
+      final callBottom = useDarkPalette
+          ? AppTokens.darkBg
+          : AppTokens.callBottom;
       final call = calls.call;
       final savedName = call == null ? null : contacts?.nameFor(call.peerCidn);
       final done = call == null || call.ended;
@@ -82,8 +89,10 @@ class CallScreen extends StatelessWidget {
         child: Theme(
           data: AppTheme.dark(),
           child: Scaffold(
-            backgroundColor: AppTokens.callBottom,
+            backgroundColor: callBottom,
             body: _CallBackdrop(
+              topColor: callTop,
+              bottomColor: callBottom,
               child: SafeArea(
                 child: LayoutBuilder(
                   builder: (context, viewport) {
@@ -244,6 +253,7 @@ class CallScreen extends StatelessWidget {
                                           controlKey: const ValueKey(
                                             'mute-control',
                                           ),
+                                          activeForeground: callBottom,
                                           label: 'Mute',
                                           tooltip: voice.systemMuted
                                               ? 'Muted by Android'
@@ -266,6 +276,7 @@ class CallScreen extends StatelessWidget {
                                           controlKey: const ValueKey(
                                             'speaker-control',
                                           ),
+                                          activeForeground: callBottom,
                                           label: 'Speaker',
                                           tooltip: voice.speaker
                                               ? 'Turn speaker off'
@@ -386,15 +397,21 @@ class _FitCallSection extends StatelessWidget {
 }
 
 class _CallBackdrop extends StatelessWidget {
-  const _CallBackdrop({required this.child});
+  const _CallBackdrop({
+    required this.child,
+    required this.topColor,
+    required this.bottomColor,
+  });
   final Widget child;
+  final Color topColor;
+  final Color bottomColor;
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       gradient: LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [AppTokens.callTop, AppTokens.callBottom],
+        colors: [topColor, bottomColor],
       ),
     ),
     child: DecoratedBox(
@@ -516,6 +533,7 @@ class _RoundAction extends StatelessWidget {
 class _CallButton extends StatelessWidget {
   const _CallButton({
     required this.controlKey,
+    required this.activeForeground,
     required this.label,
     required this.icon,
     required this.onPressed,
@@ -523,6 +541,7 @@ class _CallButton extends StatelessWidget {
     this.active = false,
   });
   final Key controlKey;
+  final Color activeForeground;
   final String label;
   final String? tooltip;
   final IconData icon;
@@ -533,7 +552,7 @@ class _CallButton extends StatelessWidget {
     final background = active
         ? Colors.white
         : Colors.white.withValues(alpha: .14);
-    final foreground = active ? AppTokens.callBottom : Colors.white;
+    final foreground = active ? activeForeground : Colors.white;
     return SizedBox(
       width: 88,
       child: Column(

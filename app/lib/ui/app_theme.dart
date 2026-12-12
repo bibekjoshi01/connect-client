@@ -18,16 +18,16 @@ abstract final class AppTokens {
   static const lightCall = Color(0xFF229760);
   static const lightEnd = Color(0xFFD53B3B);
 
-  static const darkBg = Color(0xFF17212B);
-  static const darkSurface = Color(0xFF1E2C3A);
-  static const darkSurface2 = Color(0xFF243545);
-  static const darkSurface3 = Color(0xFF2D4052);
-  static const darkText = Color(0xFFF3F5F7);
-  static const darkText2 = Color(0xFF91A3B3);
-  static const darkText3 = Color(0xFF708596);
-  static const darkSeparator = Color(0xFF2B3B4A);
+  static const darkBg = Color(0xFF0A0A0A);
+  static const darkSurface = Color(0xFF171717);
+  static const darkSurface2 = Color(0xFF171717);
+  static const darkSurface3 = Color(0xFF171717);
+  static const darkText = Color(0xFFFAFAFA);
+  static const darkText2 = Color(0xFFB3B3B3);
+  static const darkText3 = Color(0xFF858585);
+  static const darkSeparator = Color(0xFF2A2A2A);
   static const darkAccent = Color(0xFF6AB3F3);
-  static const darkAccentSoft = Color(0xFF243E54);
+  static const darkAccentSoft = Color(0xFF252525);
   static const darkCall = Color(0xFF5CCF9A);
   static const darkEnd = Color(0xFFFF6B6B);
 
@@ -276,8 +276,10 @@ abstract final class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: text,
-        contentTextStyle: textTheme.bodyMedium?.copyWith(color: bg),
+        backgroundColor: dark ? card : text,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: dark ? text : bg,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       dialogTheme: DialogThemeData(
