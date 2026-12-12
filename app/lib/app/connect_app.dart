@@ -422,11 +422,11 @@ class _ConnectAppState extends State<ConnectApp> with WidgetsBindingObserver {
     themeMode: _themeMode,
     builder: (context, child) {
       final theme = Theme.of(context);
+      final systemBarBackground = theme.brightness == Brightness.dark
+          ? theme.scaffoldBackgroundColor
+          : theme.colorScheme.surfaceContainer;
       return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: AppTheme.overlay(
-          theme.brightness,
-          theme.colorScheme.surfaceContainer,
-        ),
+        value: AppTheme.overlay(theme.brightness, systemBarBackground),
         child: child!,
       );
     },
