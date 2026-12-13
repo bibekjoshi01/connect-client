@@ -35,6 +35,8 @@ const (
 	maxDescription = 4096
 	maxDatagram    = 1200
 	maxCandidates  = 16
+	probeInterval  = time.Second
+	probeFreshness = 3 * probeInterval
 )
 
 var errLink = errors.New("UDP media unavailable")
@@ -69,7 +71,6 @@ type link struct {
 	secure    atomic.Pointer[protection]
 	connected atomic.Bool
 	closeOnce sync.Once
-	reportRTT atomic.Int64
 	relay     atomic.Bool
 }
 
@@ -83,6 +84,8 @@ type protection struct {
 	probeMu    sync.Mutex
 	probeID    uint32
 	probeSent  time.Time
+	probeReply time.Time
+	probeRTT   int
 }
 
 func newLink(caller bool, ssrc uint32, rawServers string, loopback, relayOnly bool) (*link, error) {
@@ -146,7 +149,6 @@ func newLink(caller bool, ssrc uint32, rawServers string, loopback, relayOnly bo
 		handshake: packetio.NewBuffer(),
 	}
 	l.handshake.SetLimitCount(16)
-	l.reportRTT.Store(-1)
 	var done sync.Once
 	if agent.OnCandidate(func(c ice.Candidate) {
 		if c == nil {
@@ -444,7 +446,7 @@ func (l *link) read() []byte {
 }
 
 func (l *link) probe(p *protection) {
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(probeInterval)
 	defer tick.Stop()
 	for {
 		select {
@@ -481,11 +483,25 @@ func (l *link) receiveProbe(p *protection, raw []byte) {
 	case 1:
 		p.probeMu.Lock()
 		if id == p.probeID && !p.probeSent.IsZero() {
-			l.reportRTT.Store(time.Since(p.probeSent).Milliseconds())
+			p.probeReply = time.Now()
+			p.probeRTT = int(p.probeReply.Sub(p.probeSent).Milliseconds())
 			p.probeSent = time.Time{}
 		}
 		p.probeMu.Unlock()
 	}
+}
+
+func (l *link) rtt() int {
+	p := l.secure.Load()
+	if p == nil || l.ctx.Err() != nil {
+		return -1
+	}
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+	if p.probeReply.IsZero() || time.Since(p.probeReply) >= probeFreshness {
+		return -1
+	}
+	return p.probeRTT
 }
 
 func (l *link) close() {

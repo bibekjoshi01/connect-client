@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"net"
@@ -10,8 +11,33 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/rtcp"
 	"github.com/pion/turn/v5"
 )
+
+func TestRoundTripSampleExpiresAndRefreshes(t *testing.T) {
+	l := &link{ctx: context.Background()}
+	p := &protection{probeReply: time.Now().Add(-probeFreshness), probeRTT: 20}
+	l.secure.Store(p)
+	if l.rtt() != -1 {
+		t.Fatal("stale probe still marked UDP ready")
+	}
+
+	p.probeID = 12
+	p.probeSent = time.Now()
+	for _, id := range []uint32{11, 12} {
+		packet, err := (&rtcp.ApplicationDefined{
+			SubType: 1, Name: probeName, Data: binary.BigEndian.AppendUint32(nil, id),
+		}).Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.receiveProbe(p, packet)
+		if (l.rtt() >= 0) != (id == p.probeID) {
+			t.Fatalf("unexpected UDP readiness after probe %d", id)
+		}
+	}
+}
 
 func TestICEVerifiedDTLSSRTPOpensBothDirections(t *testing.T) {
 	a, err := newLink(true, 101, "", true, false)
@@ -58,10 +84,10 @@ func TestICEVerifiedDTLSSRTPOpensBothDirections(t *testing.T) {
 		}
 	}
 	until := time.Now().Add(3 * time.Second)
-	for a.reportRTT.Load() < 0 && time.Now().Before(until) {
+	for a.rtt() < 0 && time.Now().Before(until) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if a.reportRTT.Load() < 0 {
+	if a.rtt() < 0 {
 		t.Fatal("missing authenticated SRTCP round-trip sample")
 	}
 }

@@ -24,8 +24,14 @@ class VoiceFixture {
     Duration? timeout,
     Duration? recoveryTimeout,
     Future<MediaConnection> Function()? connect,
+    FakeSignalConnection? restoredSignaling,
   }) {
-    calls = CallController(connect: (_) async => socket);
+    var signalConnections = 0;
+    calls = CallController(
+      connect: (_) async =>
+          ++signalConnections == 1 ? socket : restoredSignaling ?? socket,
+      retryDelay: const Duration(milliseconds: 1),
+    );
     voice = VoiceController(
       origin: 'https://connect.test',
       calls: calls,
@@ -89,6 +95,108 @@ class VoiceFixture {
 }
 
 void main() {
+  test('live media and audio controls survive signaling recovery', () async {
+    final restored = FakeSignalConnection();
+    final f = VoiceFixture(restoredSignaling: restored);
+    await f.ready();
+    await f.connected();
+    final comparison = f.voice.security?.comparison;
+
+    await f.socket.stream.close();
+    expect(f.calls.recovering, isTrue);
+    f.media.source.add(MediaEvent.packet(voicePacket(1)));
+    await tick();
+    expect(f.voice.status, VoiceStatus.active);
+    expect(f.voice.reconnecting, isFalse);
+    expect(f.audio.starts, 1);
+    expect(f.audio.stopped, isEmpty);
+    expect(f.voice.security?.comparison, comparison);
+    await f.voice.toggleMute();
+    expect(f.audio.muted, isTrue);
+
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    restored.event(const SignalEvent(type: 'ready'));
+    restored.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.connected,
+          version: 4,
+        ),
+      ),
+    );
+    expect(f.calls.recovering, isFalse);
+    expect(f.voice.status, VoiceStatus.active);
+    expect(f.audio.starts, 1);
+    expect(f.voice.muted, isTrue);
+
+    restored.event(
+      SignalEvent(
+        type: 'call',
+        call: callSnapshot(
+          incoming: true,
+          phase: CallPhase.ended,
+          version: 5,
+          reason: 'hangup',
+        ),
+      ),
+    );
+    expect(f.audio.current, isNull);
+    expect(f.media.closed, isTrue);
+  });
+
+  test('short audio stall recovers on the same authenticated media', () async {
+    final f = VoiceFixture();
+    await f.ready();
+    await f.connected();
+    final gap = Completer<void>();
+    void detectGap() {
+      if (f.voice.reconnecting && !gap.isCompleted) gap.complete();
+    }
+
+    f.voice.addListener(detectGap);
+    try {
+      await gap.future.timeout(const Duration(seconds: 4));
+    } finally {
+      f.voice.removeListener(detectGap);
+    }
+    expect(f.audio.starts, 1);
+    expect(f.media.closed, isFalse);
+    expect(f.voice.canControlAudio, isTrue);
+
+    f.media.source.add(MediaEvent.packet(voicePacket(2)));
+    await tick();
+    expect(f.voice.status, VoiceStatus.active);
+    expect(f.audio.starts, 1);
+    expect(f.audio.stopped, isEmpty);
+  });
+
+  test(
+    'outbound audio is acknowledged after the relay accepts its write',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      await f.connected();
+      final write = f.media.sendResult = Completer<void>();
+      final acknowledged = Completer<void>();
+      final packet = voicePacket(10);
+      f.audio.source.add(
+        AudioEvent(
+          signalCallId,
+          packet: packet,
+          acknowledgePacket: acknowledged.complete,
+        ),
+      );
+      await tick();
+      expect(f.media.sent, [packet]);
+      expect(acknowledged.isCompleted, isFalse);
+      write.complete();
+      await acknowledged.future.timeout(const Duration(seconds: 1));
+      expect(f.voice.status, VoiceStatus.active);
+    },
+  );
+
   test(
     'server-connected media is not active until endpoint authentication',
     () async {

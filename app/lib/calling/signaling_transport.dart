@@ -37,6 +37,7 @@ class SignalingTransport {
       extraHeaders: const {
         'X-Connect-Call-Alerts': '1',
         'X-Connect-Busy-Peer': '1',
+        'X-Connect-Media-Continuity': '1',
       },
     ),
   );

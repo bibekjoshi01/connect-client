@@ -215,7 +215,10 @@ UDP host, STUN and TURN candidates. Pion DTLS authenticates the exact peer
 certificate from the inner TLS exchange, negotiates AEAD AES-128-GCM SRTP and
 exports session keys per RFC 5764. The WebSocket continues carrying encrypted
 control, liveness and fallback RTP. WebSocket audio runs during ICE and resumes
-if the UDP path cannot deliver audio. No plaintext transport is offered.
+if the UDP path cannot deliver audio. Transient UDP loss leaves the existing
+datagram path alive and probing so traffic can return when the path recovers.
+An authenticated round-trip measurement expires after three seconds. No
+plaintext transport is offered.
 
 Android Keystore owns origin/account-scoped P-256 signing keys. EndpointTls uses
 platform TLS 1.3, or TLS 1.2 with ECDHE-ECDSA/AES-GCM on older Android versions,
@@ -264,8 +267,9 @@ host ICE/DTLS-SRTP and RTT tests, and `make privacy-device-test` for Android.
 Opus 1.6.1 is fetched with the upstream SHA-256 pin; its BSD license is bundled in
 `app/assets/licenses`. PCM and plaintext Opus/RTP never cross Flutter. Kotlin owns
 AudioRecord/AudioTrack and endpoint TLS; Dart transports ciphertext plus public
-call emojis. The native sender can skip stale RTP frames ahead of encryption to
-preserve room for control messages. The relay reader pauses WebSocket delivery
+call emojis. Dart acknowledges each outbound chunk after its WebSocket write,
+so a congested sender can skip RTP frames ahead of encryption and preserve
+room for TLS control messages. The relay reader pauses WebSocket delivery
 while native code processes a chunk, so short bursts drain in TLS order.
 Sustained read/write stalls still use bounded recovery for the same call.
 Native mute changes future capture frames.
@@ -280,6 +284,12 @@ may reveal endpoint public certificates in its handshake. Do not claim anonymity
 verified human speech or protection against compromised/recording endpoints.
 
 `VoiceController` bounds setup, send queues, native receives and incoming-media silence.
+With a matching server and two clients that advertise media continuity, an
+isolated signaling outage keeps the existing authenticated media session alive
+during bounded signaling recovery. Audio controls remain available. A two-second
+gap in accepted audio can show Reconnecting while the media session stays open.
+Fresh audio restores Connected on that session. A gap of at least five seconds
+triggers media recovery.
 Media transport failure stops capture and waits at most 500 ms for an authoritative
 signaling end snapshot, since the two TCP streams can close in either order. An established call can then use a bounded eight-second recovery window. Fresh
 signaling must confirm the same reserved call, and fresh endpoint TLS plus RTP must be native-accepted

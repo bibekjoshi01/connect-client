@@ -218,7 +218,7 @@ void main() {
       await voiceB.toggleSpeaker();
       expect(voiceB.speaker, isTrue);
       final originalId = a.call!.id;
-      var starts = audioA.starts;
+      final starts = audioA.starts;
       await callerMedia.close();
       await waitFor(
         () =>
@@ -230,16 +230,25 @@ void main() {
       expect(a.call!.id, originalId);
       expect(voiceA.muted, isTrue);
       expect(voiceB.speaker, isTrue);
-      starts = audioA.starts;
+      final callerStarts = audioA.starts;
+      final calleeStarts = audioB.starts;
+      final callerPlayed = audioA.played.length;
+      final calleePlayed = audioB.played.length;
+      final version = a.call!.version;
       await callerSignal.close();
       await waitFor(
         () =>
-            audioA.starts > starts &&
+            a.hasCurrentCallSnapshot &&
+            a.call!.version > version &&
             !a.recovering &&
             voiceA.status == VoiceStatus.active &&
-            voiceB.status == VoiceStatus.active,
-        'signaling and media reconnection',
+            voiceB.status == VoiceStatus.active &&
+            audioA.played.length > callerPlayed &&
+            audioB.played.length > calleePlayed,
+        'signaling recovery with continuous media',
       );
+      expect(audioA.starts, callerStarts);
+      expect(audioB.starts, calleeStarts);
       expect(a.call!.id, originalId);
       expect(voiceA.muted, isTrue);
       expect(voiceB.speaker, isTrue);

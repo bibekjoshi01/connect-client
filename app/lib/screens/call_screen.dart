@@ -42,7 +42,7 @@ class CallScreen extends StatelessWidget {
                     ? 'Ringing…'
                     : 'Calling…',
               CallPhase.accepted || CallPhase.connected =>
-                voice.status == VoiceStatus.reconnecting || calls.recovering
+                voice.reconnecting
                     ? 'Reconnecting…'
                     : voice.status == VoiceStatus.active
                     ? 'Connected · ${formatCallDuration(voice.elapsed)}'
@@ -230,7 +230,7 @@ class CallScreen extends StatelessWidget {
                             padding: EdgeInsets.zero,
                             child: Column(
                               children: [
-                                if (voice.status == VoiceStatus.active)
+                                if (voice.canControlAudio)
                                   Padding(
                                     padding: EdgeInsets.only(
                                       bottom: compact ? 20 : 40,
@@ -327,7 +327,7 @@ class CallScreen extends StatelessWidget {
                                 ? 1
                                 : incoming
                                 ? 4
-                                : voice.status == VoiceStatus.active &&
+                                : voice.canControlAudio &&
                                       MediaQuery.textScalerOf(context)
                                               .scale(13) >
                                           20

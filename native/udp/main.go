@@ -89,7 +89,7 @@ func connect_udp_read(id C.int64_t, out *C.char, capacity C.int) C.int {
 //export connect_udp_rtt
 func connect_udp_rtt(id C.int64_t) C.int {
 	if l := lookup(id); l != nil {
-		return C.int(l.reportRTT.Load())
+		return C.int(l.rtt())
 	}
 	return -1
 }

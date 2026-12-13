@@ -22,7 +22,6 @@ import android.os.Process
 import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -69,7 +68,6 @@ class VoiceAudioHost(
     @Volatile private var startingId: String? = null
     private var permission: MethodChannel.Result? = null
     private var packetInFlight = false
-    private val wireQueue = ArrayDeque<ByteArray>()
 
     init {
         channel.setMethodCallHandler(::handle)
@@ -100,21 +98,12 @@ class VoiceAudioHost(
         if (!closed) channel.invokeMethod(name, mapOf("call_id" to id, "value" to value))
     }
 
-    // One acknowledged platform message in flight. A stalled Dart isolate cannot
-    // build an unbounded engine message queue or keep capture alive indefinitely.
-    private fun emitPacket(id: String, packet: ByteArray) {
-        if (closed || session?.id != id) return
-        if (wireQueue.size >= 16) {
-            stopCurrent("relay")
-            return
-        }
-        wireQueue.add(packet)
-        drainPackets(id)
-    }
-
+    // Keep backpressure at the native TLS queue, where capture can skip
+    // unsent RTP before encryption. Dart acknowledges after the socket write.
     private fun drainPackets(id: String) {
-        if (closed || session?.id != id || packetInFlight || wireQueue.isEmpty()) return
-        val packet = wireQueue.removeFirst()
+        val current = session
+        if (closed || current?.id != id || packetInFlight) return
+        val packet = current.pollOutput() ?: return
         packetInFlight = true
         val generation = epoch.get()
         val timeout = Runnable {
@@ -242,12 +231,13 @@ class VoiceAudioHost(
                                                 emit(id, "security", mapOf("comparison" to comparison))
                                         }
                                     },
-                                    { packet -> emitPacket(id, packet) },
+                                    { if (epoch.get() == generation) drainPackets(id) },
                                     { main.post { if (epoch.get() == generation) emit(id, "udpAudio", true) } },
                                     { quality -> main.post { if (epoch.get() == generation) emit(id, "quality", quality) } },
                                     {
                                         main.post {
-                                            if (session?.id == id) stopCurrent("interrupted")
+                                            if (epoch.get() == generation && session?.id == id)
+                                                stopCurrent("interrupted")
                                         }
                                     },
                                 )
@@ -348,7 +338,6 @@ class VoiceAudioHost(
         synchronized(stateLock) {
             epoch.incrementAndGet()
             packetInFlight = false
-            wireQueue.clear()
             val old = session
             session = null
             old?.stopNow()
@@ -521,7 +510,7 @@ private class VoiceSession(
     private val incoming: Boolean,
     private val networkClass: String,
     private val authenticated: (String?) -> Unit,
-    private val captured: (ByteArray) -> Unit,
+    private val outputAvailable: () -> Unit,
     private val udpAudio: () -> Unit,
     private val quality: (Map<String, Any?>) -> Unit,
     private val interrupted: () -> Unit,
@@ -540,6 +529,7 @@ private class VoiceSession(
     @Volatile private var datagram: DatagramVoice? = null
     private var path = "websocket"
     private var udpUsed = false
+    private var sendingUdp = false
     private var lastUdpNotification = 0L
     private var pingID = 0
     private var pingSent = 0L
@@ -619,10 +609,6 @@ private class VoiceSession(
         val previous = datagram ?: return
         datagram = null
         previous.close()
-        if (udpUsed) {
-            path = "mixed"
-            NativeVoice.resetNetworkEstimate(handle)
-        }
         Log.i("ConnectCalls", "ConnectCalls media fallback: $reason")
         if (reason != "peer_requested") secure.sendControl(USE_RELAY)
     }
@@ -645,11 +631,11 @@ private class VoiceSession(
     }
 
     private fun activeRtt(): Int =
-        if (udpUsed && datagram != null) datagram?.rtt() ?: -1 else websocketRtt
+        if (sendingUdp) datagram?.rtt() ?: -1 else websocketRtt
 
     private fun mediaWindow(profile: OpusProfile) {
         if (profile == OpusProfile.INTERACTIVE) {
-            if (datagram?.hasTimedOut() == true) fallback("udp_timeout")
+            if (datagram?.setupTimedOut() == true) fallback("udp_setup_timeout")
             pingSent = SystemClock.elapsedRealtime()
             secure.sendControl(MEDIA_PING, ByteBuffer.allocate(4).putInt(++pingID).array())
         }
@@ -705,22 +691,21 @@ private class VoiceSession(
                                 synchronized(this@VoiceSession) {
                                     if (running) {
                                         val udp = datagram
-                                        if (udp?.readyToSend() == true) {
-                                            if (udp.send(packet)) {
-                                                if (!udpUsed) {
-                                                    val route = if (udp.relay) "turn" else "udp"
-                                                    Log.i("ConnectCalls", "ConnectCalls media path: $route")
-                                                    NativeVoice.resetNetworkEstimate(handle)
-                                                }
-                                                udpUsed = true
-                                                path = if (udp.relay) "turn" else "udp"
-                                            } else {
-                                                fallback("udp_send")
-                                                sendRelayedAudio(packet)
+                                        val viaUdp = udp?.send(packet) == true
+                                        if (viaUdp != sendingUdp) {
+                                            sendingUdp = viaUdp
+                                            val route = when {
+                                                !viaUdp -> "websocket"
+                                                udp?.relay == true -> "turn"
+                                                else -> "udp"
                                             }
-                                        } else {
-                                            sendRelayedAudio(packet)
+                                            Log.i("ConnectCalls", "ConnectCalls media path: $route")
+                                            if (!viaUdp) path = "mixed"
+                                            else if (!udpUsed) path = route
+                                            udpUsed = udpUsed || viaUdp
+                                            NativeVoice.resetNetworkEstimate(handle)
                                         }
+                                        if (!viaUdp) sendRelayedAudio(packet)
                                         if (++framesSinceFeedback == OPUS_FEEDBACK_FRAMES) {
                                             framesSinceFeedback = 0
                                             mediaWindow(profile)
@@ -757,14 +742,11 @@ private class VoiceSession(
         if (!pump.compareAndSet(false, true)) return
         main.post {
             pump.set(false)
-            if (!running) {
-                queue.clear()
-                return@post
-            }
-            repeat(6) { queue.poll()?.let(captured) }
-            if (queue.isNotEmpty()) postPump()
+            if (running) outputAvailable()
         }
     }
+
+    fun pollOutput(): ByteArray? = queue.poll()
 
     private fun sendRelayedAudio(packet: ByteArray) {
         // Keep capacity for TLS control traffic. RTP frames may be skipped

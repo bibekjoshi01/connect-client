@@ -33,7 +33,9 @@ internal class DatagramVoice(
     @Volatile private var localReadyAt = 0L
     @Volatile private var remoteReady = false
     @Volatile private var lastPacket = 0L
-    @Volatile private var firstSend = 0L
+    private var sentAudio = false
+    private var sendStartedAt = 0L
+    private var retrySendAt = 0L
     @Volatile var relay = false
         private set
 
@@ -55,8 +57,7 @@ internal class DatagramVoice(
                 while (!stopped) {
                     val packet = NativeUdp.read(id) ?: break
                     if (stopped) break
-                    // Only authenticated packets reach this reader. A late
-                    // packet can miss playout without the route being down.
+                    // Authenticated packets can miss playout and still prove liveness.
                     lastPacket = SystemClock.elapsedRealtime()
                     onPacket(packet)
                 }
@@ -83,17 +84,34 @@ internal class DatagramVoice(
     fun readyToSend() = !stopped && localReadyAt != 0L && remoteReady && rtt() in 0..4000
 
     fun send(packet: ByteArray): Boolean {
-        if (!readyToSend()) return false
-        if (firstSend == 0L) firstSend = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        if (!readyToSend()) {
+            sendStartedAt = 0
+            return false
+        }
+        if (now < retrySendAt) return false
+        if (sendStartedAt != 0L && now - maxOf(sendStartedAt, lastPacket) >= 2000) {
+            pauseSending(now)
+            return false
+        }
         val id = handle.get()
-        return id != 0L && NativeUdp.write(id, packet)
+        if (id != 0L && NativeUdp.write(id, packet)) {
+            if (sendStartedAt == 0L) sendStartedAt = now
+            sentAudio = true
+            return true
+        }
+        pauseSending(now)
+        return false
     }
 
-    fun hasTimedOut(): Boolean {
+    private fun pauseSending(now: Long) {
+        sendStartedAt = 0
+        retrySendAt = now + 1000
+    }
+
+    fun setupTimedOut(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (firstSend == 0L) return localReadyAt != 0L && now - localReadyAt > 4000 && !readyToSend()
-        val last = maxOf(firstSend, lastPacket)
-        return now - last > 2000
+        return !sentAudio && localReadyAt != 0L && now - localReadyAt > 4000 && !readyToSend()
     }
 
     fun rtt(): Int = handle.get().takeIf { it != 0L }?.let(NativeUdp::rtt) ?: -1

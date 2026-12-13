@@ -32,6 +32,7 @@ class AudioEvent {
   const AudioEvent(
     this.callId, {
     this.packet,
+    this.acknowledgePacket,
     this.error,
     this.muted,
     this.security,
@@ -40,6 +41,7 @@ class AudioEvent {
   });
   final String callId;
   final Uint8List? packet;
+  final void Function()? acknowledgePacket;
   final String? error;
   final bool? muted;
   final AudioSecurity? security;
@@ -74,8 +76,14 @@ class NativeAudioDevice implements AudioDevice {
       final id = args['call_id'] as String;
       if (call.method == 'packet' && args['value'] is Uint8List) {
         final packet = args['value'] as Uint8List;
-        if (packet.isNotEmpty && packet.length <= 18432) {
-          _events.add(AudioEvent(id, packet: packet));
+        if (packet.isNotEmpty &&
+            packet.length <= 18432 &&
+            _events.hasListener) {
+          final sent = Completer<void>();
+          _events.add(
+            AudioEvent(id, packet: packet, acknowledgePacket: sent.complete),
+          );
+          await sent.future;
         }
       } else if (call.method == 'security' && args['value'] is Map) {
         final comparison = (args['value'] as Map)['comparison'];

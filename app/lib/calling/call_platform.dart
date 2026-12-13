@@ -309,8 +309,7 @@ class CallPlatform extends ChangeNotifier {
     _soundPhase = call.phase;
     final key = call.id ?? _pendingSoundKey;
     if (key == null) return;
-    final reconnecting =
-        _calls!.recovering || _voice?.status == VoiceStatus.reconnecting;
+    final reconnecting = _voice?.reconnecting ?? _calls!.recovering;
     final active = _voice?.status == VoiceStatus.active;
     final failed = _voice?.status == VoiceStatus.failed;
     final ending = _calls!.ending;

@@ -38,6 +38,10 @@ class VoiceController extends ChangeNotifier {
   CallQuality? qualityFor(String? id) => _qualityCall == id ? _quality : null;
   final Duration setupTimeout, resumeTimeout;
   VoiceStatus status = VoiceStatus.idle;
+  bool get reconnecting =>
+      status == VoiceStatus.reconnecting ||
+      (calls.recovering && status != VoiceStatus.active);
+  bool get canControlAudio => _established && !_closing;
   String? message;
   bool _localMuted = false, systemMuted = false;
   bool get muted => _localMuted || systemMuted;
@@ -53,6 +57,7 @@ class VoiceController extends ChangeNotifier {
   String? _consentId, _outgoingConsent, _consentToken;
   int _epoch = 0;
   bool _disposed = false, _ready = false, _received = false, _closing = false;
+  bool _established = false;
   bool _sending = false;
   Future<bool>? _permission;
   bool get permissionPending => _permission != null;
@@ -60,8 +65,8 @@ class VoiceController extends ChangeNotifier {
   StreamSubscription<void>? _mediaEvents;
   StreamSubscription<AudioEvent>? _audioEvents;
   Timer? _setup, _watchdog, _closeWait;
-  DateTime? _lastPacket;
-  final _out = Queue<Uint8List>();
+  final _packetAge = Stopwatch();
+  final _out = Queue<AudioEvent>();
   void _emit() {
     if (!_disposed) notifyListeners();
   }
@@ -163,7 +168,8 @@ class VoiceController extends ChangeNotifier {
       calls.abortAudio('This call was not accepted on this device.');
       return;
     }
-    if (calls.recovering) {
+    if (calls.recovering && !(_id == call.id && canControlAudio)) {
+      if (_closing) return;
       _beginRecovery();
       return;
     }
@@ -214,7 +220,10 @@ class VoiceController extends ChangeNotifier {
       }
       _audioEvents = audio.events.listen(
         (event) {
-          if (!_current(epoch) || event.callId != id) return;
+          if (!_current(epoch) || event.callId != id) {
+            event.acknowledgePacket?.call();
+            return;
+          }
           if (event.error == 'relay') {
             _mediaLost('relay_bridge');
             return;
@@ -238,9 +247,7 @@ class VoiceController extends ChangeNotifier {
             return;
           }
           if (event.mediaReceived) {
-            _lastPacket = DateTime.now();
-            _received = true;
-            _refresh();
+            _receivedAudio();
             return;
           }
           if (event.quality != null) {
@@ -249,16 +256,21 @@ class VoiceController extends ChangeNotifier {
             return;
           }
           final packet = event.packet;
-          if (!_ready || packet == null) return;
+          if (packet == null || !_ready) {
+            event.acknowledgePacket?.call();
+            return;
+          }
           if (!validVoicePacket(packet)) {
+            event.acknowledgePacket?.call();
             _fail('audio');
             return;
           }
           if (_out.length >= 16) {
+            event.acknowledgePacket?.call();
             _mediaLost('relay_send_queue');
             return;
           }
-          _out.add(packet);
+          _out.add(event);
           unawaited(_send(epoch));
         },
         onError: (Object _) {
@@ -334,12 +346,23 @@ class VoiceController extends ChangeNotifier {
     _sending = true;
     try {
       while (_current(epoch) && _out.isNotEmpty && _connection != null) {
-        await _connection!.send(_out.removeFirst());
+        final event = _out.removeFirst();
+        try {
+          await _connection!.send(event.packet!);
+        } finally {
+          event.acknowledgePacket?.call();
+        }
       }
     } catch (_) {
       if (_current(epoch)) _mediaLost('relay_write');
     } finally {
       if (epoch == _epoch) _sending = false;
+    }
+  }
+
+  void _clearOutgoing() {
+    while (_out.isNotEmpty) {
+      _out.removeFirst().acknowledgePacket?.call();
     }
   }
 
@@ -352,15 +375,18 @@ class VoiceController extends ChangeNotifier {
         return;
       }
       _ready = true;
-      _lastPacket = DateTime.now();
+      _packetAge
+        ..reset()
+        ..start();
       _watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!_current(epoch)) return;
-        if (DateTime.now().difference(_lastPacket!) >
-            const Duration(seconds: 5)) {
+        if (_packetAge.elapsed >= const Duration(seconds: 5)) {
           _mediaLost('no_audio');
-        } else if (status == VoiceStatus.active) {
-          _emit();
+          return;
         }
+        final previous = status;
+        _refresh();
+        if (status == VoiceStatus.active && status == previous) _emit();
       });
       try {
         await audio.transportReady(id, iceConfig: event.iceConfig);
@@ -386,9 +412,7 @@ class VoiceController extends ChangeNotifier {
           .receive(id, packet)
           .timeout(const Duration(seconds: 2));
       if (_current(epoch) && accepted) {
-        _lastPacket = DateTime.now();
-        _received = true;
-        _refresh();
+        _receivedAudio();
       }
     } catch (error) {
       if (_current(epoch)) {
@@ -406,20 +430,32 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
+  void _receivedAudio() {
+    _packetAge.reset();
+    _received = true;
+    _refresh();
+  }
+
   void _refresh() {
     if (_id == null || _closing) return;
-    final active =
+    final authenticated =
         _ready &&
         _received &&
         security != null &&
-        !calls.recovering &&
+        (!calls.recovering || _established) &&
         calls.call?.phase == CallPhase.connected;
-    final next = active
-        ? VoiceStatus.active
+    final fresh = _packetAge.elapsed < const Duration(seconds: 2);
+    final next = authenticated
+        ? fresh
+              ? VoiceStatus.active
+              : VoiceStatus.reconnecting
+        : _resuming
+        ? VoiceStatus.reconnecting
         : status == VoiceStatus.starting
         ? VoiceStatus.starting
         : VoiceStatus.waiting;
-    if (active) {
+    if (authenticated && fresh) {
+      _established = true;
       _clearResume();
       if (!_duration.isRunning) _duration.start();
       _setup?.cancel();
@@ -447,7 +483,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> toggleMute() async {
-    if (_id == null || controlsBusy || status != VoiceStatus.active) return;
+    if (_id == null || controlsBusy || !canControlAudio) return;
     final epoch = _epoch, id = _id!;
     final value = !muted;
     controlsBusy = true;
@@ -469,7 +505,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> toggleSpeaker() async {
-    if (_id == null || controlsBusy || status != VoiceStatus.active) return;
+    if (_id == null || controlsBusy || !canControlAudio) return;
     final epoch = _epoch, id = _id!;
     controlsBusy = true;
     _emit();
@@ -506,7 +542,7 @@ class VoiceController extends ChangeNotifier {
     _connection = null;
     if (connection != null) unawaited(_quiet(connection.close));
     unawaited(_quiet(() => audio.stop(id)));
-    _out.clear();
+    _clearOutgoing();
     security = null;
     status = VoiceStatus.waiting;
     _emit();
@@ -588,6 +624,7 @@ class VoiceController extends ChangeNotifier {
     _setup = null;
     _watchdog?.cancel();
     _watchdog = null;
+    _packetAge.stop();
     if (_audioEvents != null) unawaited(_audioEvents!.cancel());
     _audioEvents = null;
     if (_mediaEvents != null) unawaited(_mediaEvents!.cancel());
@@ -596,8 +633,9 @@ class VoiceController extends ChangeNotifier {
     _connection = null;
     if (connection != null) unawaited(_quiet(connection.close));
     if (id != null) unawaited(_quiet(() => audio.stop(id)));
-    _out.clear();
+    _clearOutgoing();
     _ready = _received = _sending = false;
+    _established = false;
     security = null;
     _localMuted = systemMuted = speaker = controlsBusy = false;
     if (status != VoiceStatus.failed) {
