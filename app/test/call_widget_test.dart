@@ -7,8 +7,10 @@ import 'package:connect_mobile/calling/call_platform.dart';
 import 'package:connect_mobile/calling/audio_device.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
 import 'package:connect_mobile/calling/media_transport.dart';
+import 'package:connect_mobile/calling/speech_detection.dart';
 import 'package:connect_mobile/contacts/contacts.dart';
 import 'package:connect_mobile/screens/call_screen.dart';
+import 'package:connect_mobile/screens/settings_pages.dart';
 import 'package:connect_mobile/recents/recents.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -645,7 +647,38 @@ void main() {
     },
   );
 
-  testWidgets('connected mute and speaker buttons await native confirmation', (
+  testWidgets('detection is off until enabled in Privacy & Device', (
+    tester,
+  ) async {
+    const channel = MethodChannel('connect/preferences');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var saved = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'speechDetectionEnabled') return saved;
+      if (call.method == 'setSpeechDetectionEnabled') {
+        saved = call.arguments as bool;
+        return true;
+      }
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(const MaterialApp(home: PrivacyScreen()));
+    await tester.pumpAndSettle();
+    final setting = find.widgetWithText(
+      SwitchListTile,
+      'Detect Synthetic Speech',
+    );
+    expect(tester.widget<SwitchListTile>(setting).value, isFalse);
+    await tester.ensureVisible(setting);
+    await tester.tap(setting);
+    await tester.pumpAndSettle();
+    expect(saved, isTrue);
+    expect(tester.widget<SwitchListTile>(setting).value, isTrue);
+  });
+
+  testWidgets('connected mute and speaker controls work during a warning', (
     tester,
   ) async {
     final audio = PendingAudioDevice(), media = FakeMediaConnection();
@@ -684,6 +717,26 @@ void main() {
     media.source.add(MediaEvent.packet(voicePacket(0)));
     await tester.pumpAndSettle();
     expect(find.textContaining('Connected ·'), findsOneWidget);
+    audio.source.add(
+      const AudioEvent(
+        signalCallId,
+        speechDetection: SpeechDetectionUpdate(
+          input: SpeechInputState.checking,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Speech detection active'), findsOneWidget);
+    audio.source.add(
+      const AudioEvent(
+        signalCallId,
+        speechDetection: SpeechDetectionUpdate(score: 92),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Possible Synthetic Speech'), findsOneWidget);
+    expect(find.text('Speech detection active'), findsNothing);
+    expect(find.textContaining('92%'), findsNothing);
     final mute = find.byKey(const ValueKey('mute-control'));
     final speaker = find.byKey(const ValueKey('speaker-control'));
     Color? background(Finder button) => tester
@@ -723,6 +776,7 @@ void main() {
     expect(find.byTooltip('Turn speaker off'), findsOneWidget);
     expect(find.text('Speaker'), findsOneWidget);
     await tap(tester, 'end-call');
+    expect(find.textContaining('Possible Synthetic Speech'), findsNothing);
     expect(socket.commands.last['type'], 'hangup');
     socket.event(
       SignalEvent(

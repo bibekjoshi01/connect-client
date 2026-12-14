@@ -5,6 +5,7 @@ import 'package:connect_mobile/calling/audio_device.dart';
 import 'package:connect_mobile/calling/call_controller.dart';
 import 'package:connect_mobile/calling/media_transport.dart';
 import 'package:connect_mobile/calling/signaling_models.dart';
+import 'package:connect_mobile/calling/speech_detection.dart';
 import 'package:connect_mobile/calling/voice_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -95,6 +96,32 @@ class VoiceFixture {
 }
 
 void main() {
+  test(
+    'a native speech warning belongs to the current authenticated call',
+    () async {
+      final f = VoiceFixture();
+      await f.ready();
+      await f.connected();
+      f.audio.source.add(
+        const AudioEvent(
+          'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          speechDetection: SpeechDetectionUpdate(score: 99),
+        ),
+      );
+      expect(f.voice.speechDetection, isNull);
+      f.audio.source.add(
+        const AudioEvent(
+          signalCallId,
+          speechDetection: SpeechDetectionUpdate(score: 92),
+        ),
+      );
+      expect(f.voice.speechDetection?.score, 92);
+      expect(f.voice.status, VoiceStatus.active);
+      f.calls.end();
+      expect(f.voice.speechDetection, isNull);
+    },
+  );
+
   test('live media and audio controls survive signaling recovery', () async {
     final restored = FakeSignalConnection();
     final f = VoiceFixture(restoredSignaling: restored);

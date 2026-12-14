@@ -34,6 +34,7 @@ class VoiceAudioHost(
     private val context: Context,
     private val channel: MethodChannel,
     private val system: CallSystem,
+    private val speechDetectionEnabled: () -> Boolean = { false },
 ) {
     private var activity: Activity? = null
 
@@ -59,6 +60,7 @@ class VoiceAudioHost(
 
     private val main = Handler(Looper.getMainLooper())
     private val executor = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(8))
+    private val speechExecutor = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(1))
     private val stateLock = Any()
     private val epoch = AtomicLong()
     private val starting = AtomicBoolean()
@@ -76,6 +78,8 @@ class VoiceAudioHost(
     fun onForeground() {
         synchronized(stateLock) { foreground = true }
     }
+
+    fun speechDetectionChanged() { session?.updateSpeechDetection() }
 
     fun onBackground() {
         synchronized(stateLock) {
@@ -225,6 +229,18 @@ class VoiceAudioHost(
                                     CallBinding(id, local, peer, origin),
                                     incoming,
                                     networkClass(),
+                                    speechDetectionEnabled,
+                                    speechExecutor,
+                                    { openSpeechSpoofModel(context.assets) },
+                                    { update ->
+                                        if (epoch.get() == generation && session?.id == id) {
+                                            emit(id, "speechDetection", mapOf(
+                                                "score" to update.score,
+                                                "unavailable" to update.unavailable,
+                                                "input" to update.input?.name?.lowercase(),
+                                            ))
+                                        }
+                                    },
                                     { comparison ->
                                         main.post {
                                             if (epoch.get() == generation && session?.id == id)
@@ -357,6 +373,7 @@ class VoiceAudioHost(
         permission = null
         channel.setMethodCallHandler(null)
         executor.shutdown()
+        speechExecutor.shutdown()
     }
 }
 
@@ -509,6 +526,10 @@ private class VoiceSession(
     binding: CallBinding,
     private val incoming: Boolean,
     private val networkClass: String,
+    private val speechDetectionEnabled: () -> Boolean,
+    private val speechExecutor: ThreadPoolExecutor,
+    private val speechModel: () -> SpeechSpoofModel,
+    private val speechUpdate: (SpeechDetectionUpdate) -> Unit,
     private val authenticated: (String?) -> Unit,
     private val outputAvailable: () -> Unit,
     private val udpAudio: () -> Unit,
@@ -525,6 +546,8 @@ private class VoiceSession(
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
     @Volatile private var audioStarted = false
+    private val speechLock = Any()
+    private var speechDetection: CallSpeechDetection? = null
     private var ice = byteArrayOf()
     @Volatile private var datagram: DatagramVoice? = null
     private var path = "websocket"
@@ -545,6 +568,7 @@ private class VoiceSession(
             check(handle != 0L)
             authenticated(comparison)
             startAudio(profile)
+            updateSpeechDetection()
             Log.i("ConnectCalls", "ConnectCalls media path: websocket")
             if (profile == OpusProfile.INTERACTIVE) startUdp()
         },
@@ -570,6 +594,58 @@ private class VoiceSession(
     }
 
     fun start() { running = true }
+
+    fun updateSpeechDetection() {
+        synchronized(speechLock) {
+            val enabled = running && audioStarted && handle != 0L && speechDetectionEnabled()
+            if (!enabled) {
+                stopSpeechDetection()
+                return
+            }
+            if (speechDetection != null) return
+            lateinit var detector: CallSpeechDetection
+            detector = CallSpeechDetection(handle, speechExecutor, speechModel) { update ->
+                main.post {
+                    synchronized(speechLock) {
+                        if (speechDetection === detector && running) {
+                            if (update.unavailable) detector.close()
+                            speechUpdate(update)
+                        }
+                    }
+                }
+            }
+            speechDetection = detector
+            main.post {
+                synchronized(speechLock) {
+                    if (speechDetection === detector && running)
+                        speechUpdate(SpeechDetectionUpdate(input = SpeechInputState.WAITING))
+                }
+            }
+            try {
+                detector.start()
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                detector.close()
+                main.post {
+                    synchronized(speechLock) {
+                        if (speechDetection === detector && running)
+                            speechUpdate(SpeechDetectionUpdate(unavailable = true))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopSpeechDetection() {
+        val detector = speechDetection ?: return
+        speechDetection = null
+        detector.close()
+        main.post {
+            synchronized(speechLock) {
+                if (speechDetection == null && running)
+                    speechUpdate(SpeechDetectionUpdate())
+            }
+        }
+    }
 
     @Synchronized fun beginSecure(config: String?) {
         check(running)
@@ -769,6 +845,7 @@ private class VoiceSession(
     fun stopNow() {
         running = false
         audioStarted = false
+        synchronized(speechLock) { stopSpeechDetection() }
         datagram?.close()
         queue.clear()
         capture?.stop()

@@ -406,4 +406,10 @@ run a real mutual TLS connection through both authenticated opaque relay sockets
 Go/Dart orchestration interop uses synthetic audio adapters and does not replace
 Android TLS or physical acoustic tests. These are implementation checks, not an
 independent cryptographic review or two-phone background/acoustic acceptance.
-The AI detector is deferred; no audio-analysis upload was introduced.
+The experimental speech detector analyzes decrypted incoming audio locally when
+enabled in Privacy & Device. See the [speech detection integration and evaluation
+plan](speech-spoof-detection.md).
+
+Run `ORG_GRADLE_PROJECT_connectQaMinify=true make privacy-device-test` to exercise
+the packaged speech model on Android with R8 enabled. The app's
+`proguard-rules.pro` keeps the ONNX Runtime classes that JNI looks up by name.

@@ -19,6 +19,12 @@ internal object NativeVoice {
 
     @JvmStatic external fun playout(handle: Long): ShortArray?
 
+    internal const val SPEECH_FRAME_DECODED = 1L
+    @JvmStatic external fun setSpeechAnalysis(handle: Long, enabled: Boolean): Long
+    @JvmStatic external fun readSpeechFrame(
+        handle: Long, generation: Long, pcm: ShortArray, metadata: LongArray,
+    ): Boolean
+
     @JvmStatic external fun takeFeedback(handle: Long): Int
 
     @JvmStatic external fun applyFeedback(

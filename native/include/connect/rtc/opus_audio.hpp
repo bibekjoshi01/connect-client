@@ -20,6 +20,13 @@ using OpusPcm = std::array<std::int16_t, kOpusSamples>;
 using OpusPayload = std::array<std::uint8_t, kOpusPayload>;
 using OpusPacket = std::array<std::uint8_t, kOpusPacket>;
 
+enum class OpusFrameKind { waiting, decoded, repaired, concealed };
+
+struct OpusDecodedFrame {
+  OpusPcm pcm{};
+  OpusFrameKind kind{OpusFrameKind::waiting};
+};
+
 // Keep the codec independent of packetization, playout policy and device I/O.
 class OpusCodec {
  public:
@@ -86,8 +93,8 @@ class OpusPipeline {
                OpusProfile profile);
   std::size_t capture(const OpusPcm& pcm, bool muted, OpusPacket& packet) noexcept;
   bool receive(std::span<const std::uint8_t> packet, std::uint64_t arrival_ns = 0) noexcept;
-  bool playout(OpusPcm& pcm) noexcept;
-  std::size_t render(OpusPlayout& pcm) noexcept;
+  bool playout(OpusPcm& pcm, OpusFrameKind* kind = nullptr) noexcept;
+  std::size_t render(OpusPlayout& pcm, OpusDecodedFrame* analysis = nullptr) noexcept;
   int take_feedback() noexcept;
   bool apply_feedback(unsigned missing_frames, unsigned jitter_ms = 0, int rtt_ms = -1) noexcept;
   void reset_network_estimate() noexcept;

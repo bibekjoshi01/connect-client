@@ -11,6 +11,7 @@ import 'call_quality.dart';
 import 'call_controller.dart';
 import 'media_transport.dart';
 import 'signaling_models.dart';
+import 'speech_detection.dart';
 
 enum VoiceStatus { idle, starting, waiting, active, reconnecting, failed }
 
@@ -33,6 +34,8 @@ class VoiceController extends ChangeNotifier {
   final AccountSession? Function() session;
   final String origin;
   AudioSecurity? security;
+  SpeechDetectionUpdate? _speechDetection;
+  SpeechDetectionUpdate? get speechDetection => _speechDetection;
   CallQuality? _quality;
   String? _qualityCall;
   CallQuality? qualityFor(String? id) => _qualityCall == id ? _quality : null;
@@ -253,6 +256,11 @@ class VoiceController extends ChangeNotifier {
           if (event.quality != null) {
             _qualityCall = id;
             _quality = event.quality;
+            return;
+          }
+          if (event.speechDetection != null && security != null) {
+            _speechDetection = event.speechDetection;
+            _emit();
             return;
           }
           final packet = event.packet;
@@ -544,6 +552,7 @@ class VoiceController extends ChangeNotifier {
     unawaited(_quiet(() => audio.stop(id)));
     _clearOutgoing();
     security = null;
+    _speechDetection = null;
     status = VoiceStatus.waiting;
     _emit();
     _closeWait = Timer(const Duration(milliseconds: 500), () {
@@ -637,6 +646,7 @@ class VoiceController extends ChangeNotifier {
     _ready = _received = _sending = false;
     _established = false;
     security = null;
+    _speechDetection = null;
     _localMuted = systemMuted = speaker = controlsBusy = false;
     if (status != VoiceStatus.failed) {
       status = _resuming ? VoiceStatus.reconnecting : VoiceStatus.idle;

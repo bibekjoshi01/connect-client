@@ -94,6 +94,14 @@ android {
             if (providers.gradleProperty("connectQa").orNull == "true") {
                 applicationIdSuffix = ".qa"
                 manifestPlaceholders["appLabel"] = "Connect QA"
+                if (providers.gradleProperty("connectQaMinify").orNull == "true") {
+                    isMinifyEnabled = true
+                    proguardFiles(
+                        getDefaultProguardFile("proguard-android-optimize.txt"),
+                        "proguard-rules.pro",
+                        "proguard-qa.pro",
+                    )
+                }
             }
         }
     }
@@ -123,7 +131,6 @@ tasks.matching { it.name == "packageDebugUnitTestForUnitTest" }.configureEach {
     dependsOn("copyFlutterAssetsDebug")
 }
 
-// Platform calling and push transport only; our native media engine is unchanged.
 dependencies {
     // Flutter integration_test pins an older runner in the target debug app.
     // Keep target/test classpaths consistent; these never enter release builds.
@@ -136,6 +143,7 @@ dependencies {
     implementation("androidx.core:core-telecom:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.firebase:firebase-messaging:26.0.2")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     // Maintained 4.x security release; 5.5.x requires compile SDK 37.
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")

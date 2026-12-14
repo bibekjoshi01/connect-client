@@ -2,20 +2,114 @@ package dev.connect.connect_mobile
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.KeyStore
 import java.util.ArrayDeque
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.sin
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 // No accounts, microphone, network or normal-app data. Run only in Connect QA.
 @RunWith(AndroidJUnit4::class)
 class PrivateMediaDeviceTest {
+    @Test fun packagedSpeechModelAndDecodedAudioTapWorkOnAndroid() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName.endsWith(".qa"))
+        val sender = NativeVoice.create(1, 0, 0, OpusProfile.INTERACTIVE)
+        val receiver = NativeVoice.create(2, 0, 0, OpusProfile.INTERACTIVE)
+        assertTrue(sender != 0L && receiver != 0L)
+        try {
+            val generation = NativeVoice.setSpeechAnalysis(receiver, true)
+            val input = ShortArray(960) { (7000 * sin(it * .06)).toInt().toShort() }
+            val frame = ShortArray(960)
+            val info = LongArray(2)
+            openSpeechSpoofModel(context.assets).use { model ->
+                val window = SpeechAnalysisWindow(model.windowSamples)
+                repeat(model.windowSamples / 320 + 10) {
+                    val packet = requireNotNull(NativeVoice.capture(sender, input, false))
+                    assertTrue(NativeVoice.receive(receiver, packet))
+                    assertNotNull(NativeVoice.playout(receiver))
+                    assertTrue(NativeVoice.readSpeechFrame(receiver, generation, frame, info))
+                    window.append(frame, info[1] == NativeVoice.SPEECH_FRAME_DECODED)
+                }
+                assertTrue(window.eligible)
+                val samples = FloatArray(model.windowSamples)
+                repeat(2) {
+                    window.copyTo(samples)
+                    assertTrue(model.spoofScore(samples) in 0f..1f)
+                }
+            }
+            NativeVoice.setSpeechAnalysis(receiver, false)
+            assertNotNull(NativeVoice.playout(receiver))
+            assertFalse(NativeVoice.readSpeechFrame(receiver, generation, frame, info))
+        } finally {
+            NativeVoice.close(sender)
+            NativeVoice.close(receiver)
+        }
+    }
+
+    @Test fun quietSpeechReplayWarnsOnSyntheticSpeech() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName.endsWith(".qa"))
+        assumeTrue(InstrumentationRegistry.getArguments().getString("connectSpeechReplay") == "true")
+
+        fun replay(fixture: String): Boolean {
+            val file = context.filesDir.resolve(fixture)
+            check(file.length() in 1920L..1_920_000L)
+            val pcm = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val sender = NativeVoice.create(1, 0, 0, OpusProfile.INTERACTIVE)
+            val receiver = NativeVoice.create(2, 0, 0, OpusProfile.INTERACTIVE)
+            check(sender != 0L && receiver != 0L)
+            val worker = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(1))
+            val ready = CountDownLatch(1)
+            val completed = CountDownLatch(1)
+            val latest = AtomicReference<SpeechDetectionUpdate>()
+            val detector = CallSpeechDetection(receiver, worker, {
+                openSpeechSpoofModel(context.assets).also { ready.countDown() }
+            }) { update ->
+                if (update.score != null || update.unavailable) {
+                    latest.set(update)
+                    completed.countDown()
+                }
+            }
+            try {
+                detector.start()
+                assertTrue("Model loaded", ready.await(8, TimeUnit.SECONDS))
+                val frame = ShortArray(960)
+                while (pcm.remaining() >= frame.size) {
+                    pcm.get(frame)
+                    val packet = requireNotNull(NativeVoice.capture(sender, frame, false))
+                    assertTrue(NativeVoice.receive(receiver, packet))
+                    assertNotNull(NativeVoice.playout(receiver))
+                    Thread.sleep(20)
+                }
+                completed.await(2, TimeUnit.SECONDS)
+                assertFalse("Model is available throughout the replay", latest.get()?.unavailable == true)
+                return latest.get()?.score != null
+            } finally {
+                detector.close()
+                worker.shutdownNow()
+                worker.awaitTermination(5, TimeUnit.SECONDS)
+                NativeVoice.close(sender)
+                NativeVoice.close(receiver)
+            }
+        }
+
+        assertFalse("Genuine speech raised a warning", replay("speech-genuine.pcm"))
+        assertTrue("Quiet synthetic speech should raise a warning", replay("speech-quiet-spoof.pcm"))
+    }
+
     @Test fun nativeIceUsesAuthenticatedSrtpOnAndroid() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         check(context.packageName.endsWith(".qa"))

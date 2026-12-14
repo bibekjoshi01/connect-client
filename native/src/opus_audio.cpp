@@ -284,17 +284,25 @@ void OpusPipeline::observe_arrival(std::uint32_t stamp, std::uint64_t arrival_ns
   last_arrival_ = arrival_ns;
   last_stamp_ = stamp;
 }
-bool OpusPipeline::playout(OpusPcm& pcm) noexcept {
+bool OpusPipeline::playout(OpusPcm& pcm, OpusFrameKind* kind) noexcept {
   pcm.fill(0);
   OpusFrame frame{};
   const auto result = buffer_.pull(frame);
-  if (result == PlayoutResult::waiting) return false;
+  if (result == PlayoutResult::waiting) {
+    if (kind) *kind = OpusFrameKind::waiting;
+    return false;
+  }
   const bool received = result == PlayoutResult::packet &&
                         codec_.decode(std::span(frame.payload).first(frame.payload_size), pcm);
   const auto* next = buffer_.next_frame();
   const bool repaired =
       result == PlayoutResult::missing && profile_ == OpusProfile::interactive && next &&
       codec_.decode(std::span(next->payload).first(next->payload_size), pcm, true);
+  if (kind) {
+    *kind = received   ? OpusFrameKind::decoded
+            : repaired ? OpusFrameKind::repaired
+                       : OpusFrameKind::concealed;
+  }
   observe_playout(received, received || repaired);
   if (received || repaired) {
     losses_ = 0;
@@ -304,9 +312,10 @@ bool OpusPipeline::playout(OpusPcm& pcm) noexcept {
   pcm.fill(0);
   return false;
 }
-std::size_t OpusPipeline::render(OpusPlayout& output) noexcept {
-  OpusPcm frame{};
-  const bool decoded = playout(frame);
+std::size_t OpusPipeline::render(OpusPlayout& output, OpusDecodedFrame* analysis) noexcept {
+  OpusPcm scratch{};
+  auto& frame = analysis ? analysis->pcm : scratch;
+  const bool decoded = playout(frame, analysis ? &analysis->kind : nullptr);
   const bool can_adjust = frames_until_adjustment_ == 0;
   if (!can_adjust) --frames_until_adjustment_;
   const int direction = decoded && can_adjust ? buffer_.adjustment_direction() : 0;

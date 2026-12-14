@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'call_quality.dart';
+import 'speech_detection.dart';
 
 class AudioSecurity {
   const AudioSecurity({this.comparison});
@@ -38,6 +39,7 @@ class AudioEvent {
     this.security,
     this.mediaReceived = false,
     this.quality,
+    this.speechDetection,
   });
   final String callId;
   final Uint8List? packet;
@@ -47,6 +49,7 @@ class AudioEvent {
   final AudioSecurity? security;
   final bool mediaReceived;
   final CallQuality? quality;
+  final SpeechDetectionUpdate? speechDetection;
 }
 
 abstract interface class AudioDevice {
@@ -104,6 +107,11 @@ class NativeAudioDevice implements AudioDevice {
       } else if (call.method == 'quality') {
         final quality = CallQuality.fromJson(args['value']);
         if (quality != null) _events.add(AudioEvent(id, quality: quality));
+      } else if (call.method == 'speechDetection') {
+        final update = SpeechDetectionUpdate.fromJson(args['value']);
+        if (update != null) {
+          _events.add(AudioEvent(id, speechDetection: update));
+        }
       } else if (call.method == 'mute' && args['value'] is bool) {
         _events.add(AudioEvent(id, muted: args['value'] as bool));
       } else if (call.method == 'error') {

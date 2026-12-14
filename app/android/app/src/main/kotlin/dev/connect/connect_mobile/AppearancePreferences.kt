@@ -13,7 +13,9 @@ internal class AppearancePreferences(context: Context) {
     fun writeTheme(mode: String?): Boolean =
         mode in modes && preferences.edit().putString("theme", mode).commit()
 
-    fun bind(channel: MethodChannel) {
+    fun speechDetectionEnabled(): Boolean = preferences.getBoolean("detect_synthetic_speech", false)
+
+    fun bind(channel: MethodChannel, speechDetectionChanged: () -> Unit) {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "readTheme" -> result.success(readTheme())
@@ -23,6 +25,14 @@ internal class AppearancePreferences(context: Context) {
                     val enabled = call.arguments as? Boolean
                     result.success(enabled != null &&
                         preferences.edit().putBoolean("share_call_quality", enabled).commit())
+                }
+                "speechDetectionEnabled" -> result.success(speechDetectionEnabled())
+                "setSpeechDetectionEnabled" -> {
+                    val enabled = call.arguments as? Boolean
+                    val saved = enabled != null &&
+                        preferences.edit().putBoolean("detect_synthetic_speech", enabled).commit()
+                    if (saved) speechDetectionChanged()
+                    result.success(saved)
                 }
                 else -> result.notImplemented()
             }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../calling/call_quality.dart';
+import '../calling/speech_detection.dart';
 
 import 'package:flutter/services.dart';
 
@@ -393,6 +394,13 @@ class PrivacyScreen extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          _CallPreferenceSwitch(
+            title: 'Detect synthetic speech',
+            description: 'Experimental. Checks incoming speech on this phone and can flag real voices by mistake.',
+            read: const SpeechDetectionPreferences().read,
+            write: const SpeechDetectionPreferences().write,
+          ),
           const SectionLabel('Your Data'),
           const SurfaceCard(
             child: Column(
@@ -411,7 +419,12 @@ class PrivacyScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          const _CallQualityReporting(),
+          _CallPreferenceSwitch(
+            title: 'Share Anonymous Call Quality',
+            description: 'Send approximate delay, loss and voice quality measurements to help improve calls.',
+            read: const CallQualityPreferences().read,
+            write: const CallQualityPreferences().write,
+          ),
           const SectionLabel('Your Account'),
           const SurfaceCard(
             child: Column(
@@ -444,22 +457,30 @@ class PrivacyScreen extends StatelessWidget {
   );
 }
 
-class _CallQualityReporting extends StatefulWidget {
-  const _CallQualityReporting();
+class _CallPreferenceSwitch extends StatefulWidget {
+  const _CallPreferenceSwitch({
+    required this.title,
+    required this.description,
+    required this.read,
+    required this.write,
+  });
+
+  final String title, description;
+  final Future<bool> Function() read;
+  final Future<bool> Function(bool) write;
 
   @override
-  State<_CallQualityReporting> createState() => _CallQualityReportingState();
+  State<_CallPreferenceSwitch> createState() => _CallPreferenceSwitchState();
 }
 
-class _CallQualityReportingState extends State<_CallQualityReporting> {
-  final _preferences = const CallQualityPreferences();
+class _CallPreferenceSwitchState extends State<_CallPreferenceSwitch> {
   bool _enabled = false;
   bool _busy = true;
 
   @override
   void initState() {
     super.initState();
-    _preferences.read().then((enabled) {
+    widget.read().then((enabled) {
       if (mounted) {
         setState(() {
           _enabled = enabled;
@@ -472,7 +493,7 @@ class _CallQualityReportingState extends State<_CallQualityReporting> {
   Future<void> _change(bool enabled) async {
     setState(() => _busy = true);
     try {
-      if (!await _preferences.write(enabled)) {
+      if (!await widget.write(enabled)) {
         throw StateError('Preference unavailable');
       }
       if (mounted) setState(() => _enabled = enabled);
@@ -487,10 +508,8 @@ class _CallQualityReportingState extends State<_CallQualityReporting> {
   Widget build(BuildContext context) => GroupCard(
     children: [
       SwitchListTile(
-        title: const Text('Share Anonymous Call Quality'),
-        subtitle: const Text(
-          'Send approximate delay, loss and voice quality measurements to help improve calls.',
-        ),
+        title: Text(widget.title),
+        subtitle: Text(widget.description),
         value: _enabled,
         onChanged: _busy ? null : _change,
       ),

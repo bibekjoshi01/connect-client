@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../calling/call_controller.dart';
 import '../calling/voice_controller.dart';
 import '../calling/signaling_models.dart';
+import '../calling/speech_detection.dart';
 import '../contacts/contacts.dart';
 import '../ui/app_theme.dart';
 import '../ui/cidn_format.dart';
@@ -65,6 +66,10 @@ class CallScreen extends StatelessWidget {
           : null;
       final comparison = voice.status == VoiceStatus.active && !done
           ? voice.security?.comparison
+          : null;
+      final detection =
+          voice.status == VoiceStatus.active && !done && !calls.ending
+          ? voice.speechDetection
           : null;
       final note =
           voice.message ??
@@ -162,6 +167,53 @@ class CallScreen extends StatelessWidget {
                           const SizedBox(height: 12),
                           Text(
                             calls.message!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: white70),
+                          ),
+                        ],
+                        if (detection?.score != null) ...[
+                          const SizedBox(height: 12),
+                          Semantics(
+                            liveRegion: true,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: const Color(0x26FFBE73),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                child: Text(
+                                  'Possible Synthetic Speech',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Color(0xFFFFD5A4),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ] else if (detection?.unavailable == true) ...[
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Speech detection unavailable',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: white70),
+                          ),
+                        ] else if (detection?.input case final input?) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            switch (input) {
+                              SpeechInputState.waiting =>
+                                'Waiting for Clear Incoming Speech',
+                              SpeechInputState.checking =>
+                                'Speech Detection Active',
+                              SpeechInputState.interrupted =>
+                                'Speech Detection Paused · Unstable Audio',
+                            },
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: white70),
                           ),
