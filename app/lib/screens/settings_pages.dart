@@ -396,7 +396,7 @@ class PrivacyScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _CallPreferenceSwitch(
-            title: 'Detect synthetic speech',
+            title: 'Detect Synthetic Speech',
             description: 'Experimental. Checks incoming speech on this phone and can flag real voices by mistake.',
             read: const SpeechDetectionPreferences().read,
             write: const SpeechDetectionPreferences().write,
